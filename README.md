@@ -1,6 +1,6 @@
 # FileMind — Android Phase 3 baseline + Nearby Transfer P1
 
-> This repository was empty when this implementation started. This commit establishes a clean Android Studio project baseline and integrates the existing Nearby Transfer Engine. It does **not** claim to restore undocumented Phase 1–3 legacy features that were not present in the repository.
+> This repository contains a clean Android Studio baseline with the Nearby Transfer Engine integrated as a reusable library. It does **not** claim to restore undocumented legacy Phase 1–3 features that were not available when the baseline was bootstrapped.
 
 ## Delivered in this baseline
 
@@ -44,12 +44,12 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Security boundaries
 
-- The receiver's consent is per transfer request and per retry.
+- The receiver's consent is per transfer request and per retry; expired dialogs are dismissed and late taps cannot approve a timed-out request.
 - Pairing approval is not file-receive approval.
 - No source bytes or digest are accessed before receiver approval.
 - Secure RFCOMM only; no insecure fallback.
 - No Bluetooth MAC address or source file path is stored in transfer history.
-- Receiver writes into an app-private staging area, verifies SHA-256, then copies to the user-selected SAF directory.
+- Receiver writes into app-private persistent staging, verifies SHA-256, then copies to the user-selected SAF directory and reads the saved object back for a second SHA-256 check. Abandoned partials older than seven days are pruned without discarding active resume sidecars.
 - No background service is started in P1.
 
 ## Project structure
