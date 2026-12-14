@@ -147,7 +147,11 @@ public final class IncomingTransferSession {
             TransferProtocol.writeResult(out, false, "SENDER_HASH_MISMATCH");
             return Outcome.CHECKSUM_FAILED;
         }
-        String actualHash = TransferDigest.sha256(part);
+        final String actualHash;
+        try { actualHash = TransferDigest.sha256(part, cancellation); }
+        catch (CancellationToken.TransferCancelledException e) {
+            safeDelete(part); safeDelete(sidecar); throw e;
+        }
         if (!metadata.sha256.equals(actualHash)) {
             safeDelete(part); safeDelete(sidecar);
             TransferProtocol.writeResult(out, false, "SHA256_MISMATCH");
