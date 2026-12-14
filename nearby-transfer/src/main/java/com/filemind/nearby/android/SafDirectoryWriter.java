@@ -31,7 +31,7 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
                                            CancellationToken cancellation) throws IOException {
         String safeName = TransferMetadata.sanitizeFileName(fileName);
         String unique = uniqueName(safeName);
-        String expectedHash = TransferDigest.sha256(stagedFile);
+        String expectedHash = TransferDigest.sha256(stagedFile, cancellation);
         long expectedLength = stagedFile.length();
         String treeId = DocumentsContract.getTreeDocumentId(treeUri);
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeId);
@@ -58,11 +58,13 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
             }
             if (copied != expectedLength) throw new IOException("DESTINATION_LENGTH_MISMATCH");
             // Verify what the SAF provider actually stored, not merely what was passed to write().
+            cancellation.throwIfCancelled();
             try (InputStream verify = resolver.openInputStream(created)) {
-                if (verify == null || !expectedHash.equals(TransferDigest.sha256(verify))) {
+                if (verify == null || !expectedHash.equals(TransferDigest.sha256(verify, cancellation))) {
                     throw new IOException("DESTINATION_READBACK_SHA256_MISMATCH");
                 }
             }
+            cancellation.throwIfCancelled();
             success = true;
         } catch (SecurityException e) {
             throw new IOException("DESTINATION_PERMISSION_REVOKED", e);
