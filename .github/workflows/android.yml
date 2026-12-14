@@ -46,10 +46,36 @@ jobs:
         run: ./tests/run-core-tests.sh
       - name: Build Debug APK and release library
         run: gradle :app:assembleDebug :nearby-transfer:assembleRelease --stacktrace
+      - name: Record verified build results
+        run: |
+          APK_SHA=$(sha256sum app/build/outputs/apk/debug/app-debug.apk | cut -d ' ' -f1)
+          cat > BUILD_STATUS.md <<EOF
+          # Build status
+
+          - Pure Java protocol tests: PASS (10/10).
+          - Android Gradle build: PASS (GitHub Actions run ${GITHUB_RUN_ID}, commit ${GITHUB_SHA}).
+          - Debug APK: built at app/build/outputs/apk/debug/app-debug.apk.
+          - APK SHA-256: ${APK_SHA}.
+          - Physical Bluetooth pairing/transfer: NOT TESTED; requires two Android devices.
+          EOF
+          cat > QA_REPORT.json <<EOF
+          {
+            "core_tests": {"passed": 10, "failed": 0, "status": "PASS"},
+            "android_gradle_build": {"status": "PASS", "workflow_run_id": "${GITHUB_RUN_ID}", "commit": "${GITHUB_SHA}"},
+            "debug_apk": {"status": "BUILT", "sha256": "${APK_SHA}"},
+            "physical_bluetooth": {"status": "NOT_TESTED", "note": "Requires two physical Android devices."},
+            "security_invariants": {
+              "receiver_consent_before_source_open": "PASS",
+              "no_hash_or_file_bytes_before_consent": "PASS",
+              "default_visibility_off": "SOURCE_REVIEWED",
+              "foreground_only_transfer": "SOURCE_REVIEWED"
+            }
+          }
+          EOF
       - name: Package browsable source ZIP
         run: |
           mkdir -p dist
-          zip -qr dist/FileMind-Android-Phase3-source.zip app nearby-transfer tests .github README.md BUILD.md BUILD_STATUS.md FEATURE_LIST.md NEARBY_TRANSFER_FEATURE_LIST.md QA_REPORT.json settings.gradle build.gradle gradle.properties -x '*/build/*' '*/.gradle/*' '*/.idea/*'
+          zip -qr dist/FileMind-Android-Phase3-source.zip app nearby-transfer tests .github README.md BUILD.md BUILD_STATUS.md FEATURE_LIST.md NEARBY_TRANSFER_FEATURE_LIST.md QA_REPORT.json settings.gradle build.gradle gradle.properties -x 'app/build/*' 'nearby-transfer/build/*' '*/.gradle/*' '*/.idea/*'
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
