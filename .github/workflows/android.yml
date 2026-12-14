@@ -83,6 +83,13 @@ jobs:
             }
           }
           EOF
+      - name: Commit verified build report
+        run: |
+          git add BUILD_STATUS.md QA_REPORT.json
+          if ! git diff --cached --quiet; then
+            git commit -m "ci: record verified build results"
+            git push origin HEAD:main
+          fi
       - name: Package browsable source ZIP
         run: |
           mkdir -p dist
