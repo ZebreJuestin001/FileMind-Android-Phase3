@@ -176,7 +176,8 @@ public final class IncomingTransferSession {
             p.load(in);
             return request.transferId.equals(p.getProperty("id"))
                     && Long.toString(request.sizeBytes).equals(p.getProperty("size"))
-                    && request.fileName.equals(p.getProperty("name"));
+                    && request.fileName.equals(p.getProperty("name"))
+                    && (p.getProperty("mime") == null || request.mimeType.equals(p.getProperty("mime")));
         } catch (Exception ignored) { return false; }
     }
 
@@ -189,7 +190,7 @@ public final class IncomingTransferSession {
                     && m.sha256.equals(p.getProperty("sha256"))
                     && Long.toString(m.sizeBytes).equals(p.getProperty("size"))
                     && m.fileName.equals(p.getProperty("name"))
-                    && m.mimeType.equals(p.getProperty("mime", "application/octet-stream"));
+                    && (p.getProperty("mime") == null || m.mimeType.equals(p.getProperty("mime")));
         } catch (Exception ignored) { return false; }
     }
 
