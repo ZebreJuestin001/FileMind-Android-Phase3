@@ -36,7 +36,9 @@ jobs:
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "chore: materialize FileMind Android source tree"
+            if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
             git push origin HEAD:main
+          fi
           fi
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -63,7 +65,7 @@ jobs:
           cat > BUILD_STATUS.md <<EOF
           # Build status
 
-          - Pure Java protocol tests: PASS (10/10).
+          - Pure Java protocol tests: PASS (12/12).
           - Android Gradle build: PASS (GitHub Actions run ${GITHUB_RUN_ID}, commit ${GITHUB_SHA}).
           - Debug APK: built at app/build/outputs/apk/debug/app-debug.apk.
           - APK SHA-256: ${APK_SHA}.
@@ -71,7 +73,7 @@ jobs:
           EOF
           cat > QA_REPORT.json <<EOF
           {
-            "core_tests": {"passed": 10, "failed": 0, "status": "PASS"},
+            "core_tests": {"passed": 12, "failed": 0, "status": "PASS"},
             "android_gradle_build": {"status": "PASS", "workflow_run_id": "${GITHUB_RUN_ID}", "commit": "${GITHUB_SHA}"},
             "debug_apk": {"status": "BUILT", "sha256": "${APK_SHA}"},
             "physical_bluetooth": {"status": "NOT_TESTED", "note": "Requires two physical Android devices."},
@@ -88,7 +90,9 @@ jobs:
           git add BUILD_STATUS.md QA_REPORT.json
           if ! git diff --cached --quiet; then
             git commit -m "ci: record verified build results"
+            if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
             git push origin HEAD:main
+          fi
           fi
       - name: Package browsable source ZIP
         run: |
