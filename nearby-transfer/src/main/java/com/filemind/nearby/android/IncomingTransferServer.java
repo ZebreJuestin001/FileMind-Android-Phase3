@@ -62,9 +62,24 @@ public final class IncomingTransferServer implements AutoCloseable {
         acceptThread = new Thread(this::acceptLoop, "filemind-rfcomm-accept");
         acceptThread.start();
         int boundedSeconds = Math.max(1, Math.min(BluetoothVisibility.MAX_SECONDS, grantedSeconds));
-        visibilityExpiry = this::close;
+        visibilityExpiry = this::expireVisibility;
         mainHandler.postDelayed(visibilityExpiry, boundedSeconds * 1000L);
     }
+
+    /**
+     * Stop accepting newly discovered peers when the visibility window expires, but do not
+     * tear down a transfer that was already accepted. The active RFCOMM socket remains alive.
+     */
+    public synchronized void expireVisibility() {
+        if (visibilityExpiry != null) mainHandler.removeCallbacks(visibilityExpiry);
+        visibilityExpiry = null;
+        running.set(false);
+        if (serverSocket != null) try { serverSocket.close(); } catch (IOException ignored) {}
+        serverSocket = null;
+    }
+
+    public boolean isAccepting() { return running.get(); }
+    public boolean isSessionActive() { return sessionBusy.get(); }
 
     private void acceptLoop() {
         while (running.get()) {
@@ -72,6 +87,7 @@ public final class IncomingTransferServer implements AutoCloseable {
             try {
                 socket = serverSocket.accept();
                 if (socket == null) continue;
+                if (!running.get()) { socket.close(); break; }
                 if (!sessionBusy.compareAndSet(false, true)) {
                     socket.close(); // Only one pending consent dialog/transfer is allowed at a time.
                     continue;
@@ -111,8 +127,10 @@ public final class IncomingTransferServer implements AutoCloseable {
             result = outcome.name();
             activeTokens.remove(token);
         } catch (IOException e) {
-            listener.onError(classify(e), e);
+            result = classify(e);
+            listener.onError(result, e);
         } catch (InterruptedException e) {
+            result = "INTERRUPTED";
             Thread.currentThread().interrupt(); listener.onError("SESSION_INTERRUPTED", e);
         } finally {
             activeTokens.remove(token);
@@ -131,9 +149,11 @@ public final class IncomingTransferServer implements AutoCloseable {
     private static String classify(IOException e) {
         String m = e.getMessage() == null ? "" : e.getMessage();
         if (m.contains("REMOTE_CANCELLED") || m.contains("TRANSFER_CANCELLED")) return "CANCELLED";
-        if (m.contains("SHA256") || m.contains("HASH")) return "CHECKSUM_FAILED";
+        if (m.contains("SHA256") || m.contains("HASH") || m.contains("CRC")) return "CHECKSUM_FAILED";
         if (m.contains("STORAGE")) return "STORAGE_INSUFFICIENT";
         if (m.contains("PERMISSION")) return "PERMISSION_DENIED";
+        if (m.contains("SAVE_FAILED") || m.contains("DESTINATION")) return "SAVE_FAILED";
+        if (m.contains("SOURCE")) return "SOURCE_UNAVAILABLE";
         return "TRANSFER_INTERRUPTED_OR_FAILED";
     }
 

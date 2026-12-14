@@ -12,8 +12,10 @@ import com.filemind.nearby.core.TransferMetadata;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import com.filemind.nearby.core.TransferDigest;
 
 /** Copies a verified private staging file into the user-selected SAF tree. */
 public final class SafDirectoryWriter implements IncomingTransferSession.DestinationWriter {
@@ -29,24 +31,41 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
                                            CancellationToken cancellation) throws IOException {
         String safeName = TransferMetadata.sanitizeFileName(fileName);
         String unique = uniqueName(safeName);
+        String expectedHash = TransferDigest.sha256(stagedFile, cancellation);
+        long expectedLength = stagedFile.length();
         String treeId = DocumentsContract.getTreeDocumentId(treeUri);
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeId);
-        Uri created = DocumentsContract.createDocument(resolver, parent,
-                mimeType == null ? "application/octet-stream" : mimeType, unique);
+        Uri created;
+        try {
+            created = DocumentsContract.createDocument(resolver, parent,
+                    mimeType == null ? "application/octet-stream" : mimeType, unique);
+        } catch (SecurityException e) {
+            throw new IOException("DESTINATION_PERMISSION_REVOKED", e);
+        }
         if (created == null) throw new IOException("DESTINATION_CREATE_FAILED");
         boolean success = false;
         try {
+            long copied = 0;
             try (FileInputStream in = new FileInputStream(stagedFile);
                  OutputStream out = resolver.openOutputStream(created, "w")) {
                 if (out == null) throw new IOException("DESTINATION_STREAM_UNAVAILABLE");
                 byte[] buffer = new byte[64 * 1024]; int n;
                 while ((n = in.read(buffer)) != -1) {
                     cancellation.throwIfCancelled();
-                    if (n > 0) out.write(buffer, 0, n);
+                    if (n > 0) { out.write(buffer, 0, n); copied += n; }
                 }
                 out.flush();
             }
-            success = true; // Also require both streams to close successfully.
+            if (copied != expectedLength) throw new IOException("DESTINATION_LENGTH_MISMATCH");
+            // Verify what the SAF provider actually stored, not merely what was passed to write().
+            cancellation.throwIfCancelled();
+            try (InputStream verify = resolver.openInputStream(created)) {
+                if (verify == null || !expectedHash.equals(TransferDigest.sha256(verify, cancellation))) {
+                    throw new IOException("DESTINATION_READBACK_SHA256_MISMATCH");
+                }
+            }
+            cancellation.throwIfCancelled();
+            success = true;
         } catch (SecurityException e) {
             throw new IOException("DESTINATION_PERMISSION_REVOKED", e);
         } finally {

@@ -37,6 +37,13 @@ public final class TransferMetadata {
         if (value == null) value = "received_file";
         String s = value.replace('\\', '_').replace('/', '_').replace('\u0000', '_').trim();
         s = s.replaceAll("[\\p{Cntrl}]", "_");
+        StringBuilder safe = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean bidiOverride = (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+            safe.append(bidiOverride ? '_' : c);
+        }
+        s = safe.toString();
         while (s.startsWith(".")) s = s.substring(1);
         if (s.isEmpty()) s = "received_file";
         if (s.length() > 180) s = s.substring(0, 180);

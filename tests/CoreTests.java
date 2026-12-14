@@ -10,6 +10,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class CoreTests {
     public static void main(String[] args) throws Exception {
         testMetadataSanitization();
+        testResumeSidecarRetainedForActivePartial();
+        testExpiredPartialsArePruned();
+        testDigestHonorsCancellation();
+        testReceiverCancelAfterFinalAckDeletesPartial();
         testStateMachineApprovalGate();
         testChunkCrcRejectsCorruption();
         testEndToEndTransferAndSha256();
@@ -19,12 +23,103 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 10/10 core tests");
+        System.out.println("PASS 14/14 core tests");
     }
 
     private static void testMetadataSanitization() {
         String clean = TransferMetadata.sanitizeFileName("../../private\\secret.txt");
         check(!clean.contains("/") && !clean.contains("\\") && !clean.startsWith("."), "filename sanitized");
+        String spoof = "invoice" + ((char) 0x202E) + "gpj.exe";
+        check(!TransferMetadata.sanitizeFileName(spoof).contains(String.valueOf((char) 0x202E)),
+                "Unicode bidi override removed from filename");
+    }
+
+
+    private static void testResumeSidecarRetainedForActivePartial() throws Exception {
+        File staging = Files.createTempDirectory("filemind-active-partial").toFile();
+        String id = java.util.UUID.randomUUID().toString();
+        File part = new File(staging, id + ".part");
+        File sidecar = new File(staging, id + ".properties");
+        Files.write(part.toPath(), new byte[]{1, 2, 3});
+        Files.write(sidecar.toPath(), new byte[]{4, 5, 6});
+        long old = System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000;
+        check(sidecar.setLastModified(old), "sidecar timestamp set to old");
+        check(part.setLastModified(System.currentTimeMillis()), "active partial timestamp refreshed");
+        new IncomingTransferSession(staging, 0);
+        check(part.isFile() && sidecar.isFile(),
+                "active partial retains old sidecar for next resume");
+    }
+
+    private static void testExpiredPartialsArePruned() throws Exception {
+        File staging = Files.createTempDirectory("filemind-expired-partial").toFile();
+        String id = java.util.UUID.randomUUID().toString();
+        File part = new File(staging, id + ".part");
+        File sidecar = new File(staging, id + ".properties");
+        File orphan = new File(staging, java.util.UUID.randomUUID() + ".properties");
+        Files.write(part.toPath(), new byte[]{1});
+        Files.write(sidecar.toPath(), new byte[]{2});
+        Files.write(orphan.toPath(), new byte[]{3});
+        long old = System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000;
+        part.setLastModified(old); sidecar.setLastModified(old); orphan.setLastModified(old);
+        new IncomingTransferSession(staging, 0);
+        check(!part.exists() && !sidecar.exists(), "expired partial and matching sidecar pruned");
+        check(!orphan.exists(), "expired orphan sidecar pruned");
+    }
+
+
+    private static void testDigestHonorsCancellation() throws Exception {
+        CancellationToken token = new CancellationToken();
+        byte[] payload = new byte[256 * 1024];
+        InputStream source = new FilterInputStream(new ByteArrayInputStream(payload)) {
+            private boolean cancelled;
+            @Override public int read(byte[] b, int off, int len) throws IOException {
+                int n = super.read(b, off, len);
+                if (n > 0 && !cancelled) { cancelled = true; token.cancel(); }
+                return n;
+            }
+        };
+        boolean stopped = false;
+        try { TransferDigest.sha256(source, token); }
+        catch (CancellationToken.TransferCancelledException expected) { stopped = true; }
+        check(stopped, "SHA-256 hashing observes cancellation");
+    }
+
+
+    private static void testReceiverCancelAfterFinalAckDeletesPartial() throws Exception {
+        byte[] payload = new byte[8192]; new Random(101).nextBytes(payload);
+        TransferMetadata metadata = TransferMetadata.create("cancel-after-ack.bin",
+                "application/octet-stream", payload.length, sha256(payload));
+        PipedInputStream receiverIn = new PipedInputStream(32 * 1024);
+        PipedOutputStream senderOut = new PipedOutputStream(receiverIn);
+        PipedInputStream senderIn = new PipedInputStream(32 * 1024);
+        PipedOutputStream receiverOut = new PipedOutputStream(senderIn);
+        File staging = Files.createTempDirectory("filemind-cancel-after-ack").toFile();
+        CancellationToken token = new CancellationToken();
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                new IncomingTransferSession(staging, 0).receive(new DataInputStream(receiverIn),
+                        new DataOutputStream(receiverOut), (r, off, t) -> true,
+                        (f, n, m, t) -> { throw new AssertionError("cancelled transfer must not save"); },
+                        token, (done, total) -> { if (done == total && total > 0) token.cancel(); });
+            } catch (Throwable t) { receiverError[0] = t; }
+            finally { try { receiverOut.close(); } catch (IOException ignored) {} }
+        });
+        receiver.start();
+        boolean senderStopped = false;
+        try {
+            new OutgoingTransferSession().send(new ByteArrayInputStream(payload),
+                    new DataInputStream(senderIn), new DataOutputStream(senderOut),
+                    metadata, new CancellationToken(), null);
+        } catch (IOException expected) { senderStopped = true; }
+        receiver.join(5000);
+        check(!receiver.isAlive(), "receiver cancel path terminates");
+        check(senderStopped, "sender observes receiver cancellation");
+        check(receiverError[0] instanceof CancellationToken.TransferCancelledException,
+                "receiver reports explicit cancellation");
+        check(!new File(staging, metadata.transferId + ".part").exists()
+                        && !new File(staging, metadata.transferId + ".properties").exists(),
+                "receiver deletes partial and sidecar on cancel after final ACK");
     }
 
     private static void testStateMachineApprovalGate() {

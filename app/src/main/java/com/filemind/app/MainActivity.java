@@ -318,7 +318,8 @@ public final class MainActivity extends Activity {
         }
         ReceiverConsentGate gate = new ReceiverConsentGate((request, resumeOffset, decision) -> runOnUiThread(() -> {
             incomingRequest = request;
-            new AlertDialog.Builder(this)
+            if (decision.isResolved() || isFinishing() || isDestroyed()) { decision.reject(); return; }
+            AlertDialog dialog = new AlertDialog.Builder(this)
                     .setTitle("收到文件请求")
                     .setMessage("来自：" + incomingPeer + "\n文件：" + request.fileName + "\n类型：" + request.mimeType
                             + "\n大小：" + formatBytes(request.sizeBytes)
@@ -328,19 +329,39 @@ public final class MainActivity extends Activity {
                     .setNegativeButton("拒绝", (d, w) -> decision.reject())
                     .setPositiveButton("同意接收", (d, w) -> decision.accept())
                     .setOnCancelListener(d -> decision.reject())
-                    .show();
+                    .create();
+            decision.setOnExpired(() -> main.post(() -> {
+                if (dialog.isShowing()) dialog.dismiss();
+            }));
+            if (!decision.isResolved() && !isFinishing() && !isDestroyed()) dialog.show();
         }));
         IncomingTransferServer.Listener listener = new IncomingTransferServer.Listener() {
             @Override public void onSessionStarted(String peerLabel) {
                 incomingPeer = peerLabel;
-                main.post(() -> progressText.setText("收到来自 " + peerLabel + " 的请求，等待你确认…"));
+                main.post(() -> {
+                    progressText.setText("收到来自 " + peerLabel + " 的请求，等待你确认…");
+                    cancelButton.setEnabled(true);
+                });
             }
             @Override public void onSessionFinished(String resultCode) {
                 TransferRequest req = incomingRequest;
                 if (req != null) history.add(req.transferId, "IN", incomingPeer, req.fileName,
                         req.sizeBytes, null, resultCode, "");
-                main.post(() -> { progressText.setText("接收结果：" + resultCode); showHistory(); });
                 incomingRequest = null;
+                main.post(() -> {
+                    progressText.setText("接收结果：" + resultCode);
+                    cancelButton.setEnabled(sending);
+                    showHistory();
+                    // Once an expired visibility window's last accepted session ends, release
+                    // the receiver object so the user can explicitly open a fresh window.
+                    IncomingTransferServer server = receiverServer;
+                    if (server != null && !server.isAccepting() && !server.isSessionActive()) {
+                        server.close();
+                        if (receiverServer == server) receiverServer = null;
+                        stopReceiveButton.setEnabled(false);
+                        statusText.setText("传输已结束，限时可见窗口已关闭。再次接收需要重新开启。");
+                    }
+                });
             }
             @Override public void onProgress(long transferred, long total) {
                 main.post(() -> updateProgress(transferred, total));
@@ -350,18 +371,26 @@ public final class MainActivity extends Activity {
             }
         };
         try {
-            receiverServer = new IncomingTransferServer(adapter, new File(getCacheDir(), "nearby-incoming"),
+            IncomingTransferServer startedServer = new IncomingTransferServer(adapter, new File(getFilesDir(), "nearby-incoming"),
                     gate, new SafDirectoryWriter(getContentResolver(), receiveTree), listener);
-            receiverServer.startForVisibility(grantedSeconds);
+            receiverServer = startedServer;
+            startedServer.startForVisibility(grantedSeconds);
             receiverStarting = false;
             stopReceiveButton.setEnabled(true);
             statusText.setText("接收模式已开启 · 系统授权 " + grantedSeconds + " 秒 · 仅当前前台页面接收");
             progressText.setText("等待附近设备发送请求…");
             main.postDelayed(() -> {
-                if (receiverServer != null && grantedSeconds <= BluetoothVisibility.MAX_SECONDS) {
-                    stopReceiveButton.setEnabled(false);
-                    statusText.setText("限时接收窗口已结束。再次接收需要重新开启可见性。");
-                    receiverServer = null;
+                // A previous visibility timer must never clear a newer receiver instance.
+                // Expiry stops discovery/listening for new peers, but an accepted transfer continues.
+                if (receiverServer == startedServer) {
+                    startedServer.expireVisibility();
+                    statusText.setText("限时可见窗口已结束；已建立的传输会继续完成，不再接受新连接。");
+                    if (!startedServer.isSessionActive()) {
+                        startedServer.close();
+                        receiverServer = null;
+                        stopReceiveButton.setEnabled(false);
+                        statusText.setText("限时接收窗口已结束。再次接收需要重新开启可见性。");
+                    }
                 }
             }, grantedSeconds * 1000L);
         } catch (Exception e) {

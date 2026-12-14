@@ -1,14 +1,14 @@
 # FileMind — Android Phase 3 baseline + Nearby Transfer P1
 
-> This repository was empty when this implementation started. This commit establishes a clean Android Studio project baseline and integrates the existing Nearby Transfer Engine. It does **not** claim to restore undocumented Phase 1–3 legacy features that were not present in the repository.
+> This repository contains a clean Android Studio baseline with the Nearby Transfer Engine integrated as a reusable library. It does **not** claim to restore undocumented legacy Phase 1–3 features that were not available when the baseline was bootstrapped.
 
 ## Delivered in this baseline
 
 - Native Android Java application shell (`app/`) with a simple foreground UI.
 - Nearby Bluetooth file transfer library (`nearby-transfer/`) using Bluetooth Classic + secure RFCOMM.
 - Device discovery, user-selected file, target confirmation, receiver consent dialog, progress, cancellation, retry/resume protocol, CRC32 chunk checks, SHA-256 final verification, SAF destination directory, and local SQLite history.
-- Visibility is off by default. Receiver visibility is requested only after the user taps the receive action, using Android's system discoverability confirmation for 120 seconds (bounded by 300 seconds).
-- No silent background scan or transfer. Leaving the foreground closes sockets and preserves only acknowledged partial data for a later, newly approved retry.
+- Visibility is off by default. Receiver visibility is requested only after the user taps the receive action, using Android's system discoverability confirmation for 120 seconds (bounded by 300 seconds). Expiry stops new incoming connections but does not kill an already accepted transfer.
+- No silent background scan or transfer. Leaving the foreground closes sockets and preserves acknowledged partial data for a later, newly approved retry. The receiver can cancel an active transfer; long hashing and destination verification also observe cancellation.
 - Source bytes and SHA-256 are not opened/calculated until the receiver explicitly accepts the offer. Before consent, only transfer ID, display filename, MIME type, and file size are sent. The app reads size/name/type from the document provider metadata; it refuses providers that cannot report size without reading file bytes.
 - Interrupted sends can be retried against the same visible peer and filename/size. The previous transfer ID is reused; the receiver revalidates the digest after fresh consent before reusing its partial file.
 - GitHub Actions builds a Debug APK and uploads it as a workflow artifact.
@@ -40,16 +40,16 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Tests and evidence
 
-`tests/run-core-tests.sh` runs deterministic pure-Java protocol tests without Android hardware. GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
+`tests/run-core-tests.sh` runs deterministic pure-Java protocol and resume-retention tests without Android hardware (14/14 expected after this change). GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
 
 ## Security boundaries
 
-- The receiver's consent is per transfer request and per retry.
+- The receiver's consent is per transfer request and per retry; expired dialogs are dismissed and late taps cannot approve a timed-out request.
 - Pairing approval is not file-receive approval.
 - No source bytes or digest are accessed before receiver approval.
 - Secure RFCOMM only; no insecure fallback.
 - No Bluetooth MAC address or source file path is stored in transfer history.
-- Receiver writes into an app-private staging area, verifies SHA-256, then copies to the user-selected SAF directory.
+- Receiver writes into app-private persistent staging, verifies SHA-256, then copies to the user-selected SAF directory and reads the saved object back for a second SHA-256 check. Abandoned partials older than seven days are pruned without discarding active resume sidecars.
 - No background service is started in P1.
 
 ## Project structure
