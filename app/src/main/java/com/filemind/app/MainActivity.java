@@ -338,7 +338,10 @@ public final class MainActivity extends Activity {
         IncomingTransferServer.Listener listener = new IncomingTransferServer.Listener() {
             @Override public void onSessionStarted(String peerLabel) {
                 incomingPeer = peerLabel;
-                main.post(() -> progressText.setText("收到来自 " + peerLabel + " 的请求，等待你确认…"));
+                main.post(() -> {
+                    progressText.setText("收到来自 " + peerLabel + " 的请求，等待你确认…");
+                    cancelButton.setEnabled(true);
+                });
             }
             @Override public void onSessionFinished(String resultCode) {
                 TransferRequest req = incomingRequest;
@@ -347,6 +350,7 @@ public final class MainActivity extends Activity {
                 incomingRequest = null;
                 main.post(() -> {
                     progressText.setText("接收结果：" + resultCode);
+                    cancelButton.setEnabled(sending);
                     showHistory();
                     // Once an expired visibility window's last accepted session ends, release
                     // the receiver object so the user can explicitly open a fresh window.
