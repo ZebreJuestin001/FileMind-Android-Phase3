@@ -134,7 +134,7 @@ public final class IncomingTransferSession {
             throw e;
         }
 
-        cancellation.throwIfCancelled();
+        checkCancellation(cancellation, part, sidecar);
         String declaredHash;
         try { declaredHash = TransferProtocol.readComplete(in); }
         catch (TransferProtocol.RemoteCancelledException e) { safeDelete(part); safeDelete(sidecar); throw e; }
@@ -157,7 +157,7 @@ public final class IncomingTransferSession {
             TransferProtocol.writeResult(out, false, "SHA256_MISMATCH");
             return Outcome.CHECKSUM_FAILED;
         }
-        cancellation.throwIfCancelled();
+        checkCancellation(cancellation, part, sidecar);
         try {
             destination.saveVerifiedFile(part, metadata.fileName, metadata.mimeType, cancellation);
             TransferProtocol.writeResult(out, true, "OK");
@@ -209,6 +209,14 @@ public final class IncomingTransferSession {
             out.getFD().sync();
         }
         if (!temp.renameTo(file)) { safeDelete(file); if (!temp.renameTo(file)) throw new IOException("SIDECAR_COMMIT_FAILED"); }
+    }
+
+    private static void checkCancellation(CancellationToken cancellation, File part, File sidecar) throws IOException {
+        if (cancellation.isCancelled()) {
+            safeDelete(part);
+            safeDelete(sidecar);
+            throw new CancellationToken.TransferCancelledException();
+        }
     }
 
     private static void safeDelete(File file) { if (file != null && file.exists()) file.delete(); }
