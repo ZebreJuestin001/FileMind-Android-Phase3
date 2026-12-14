@@ -62,9 +62,24 @@ public final class IncomingTransferServer implements AutoCloseable {
         acceptThread = new Thread(this::acceptLoop, "filemind-rfcomm-accept");
         acceptThread.start();
         int boundedSeconds = Math.max(1, Math.min(BluetoothVisibility.MAX_SECONDS, grantedSeconds));
-        visibilityExpiry = this::close;
+        visibilityExpiry = this::expireVisibility;
         mainHandler.postDelayed(visibilityExpiry, boundedSeconds * 1000L);
     }
+
+    /**
+     * Stop accepting newly discovered peers when the visibility window expires, but do not
+     * tear down a transfer that was already accepted. The active RFCOMM socket remains alive.
+     */
+    public synchronized void expireVisibility() {
+        if (visibilityExpiry != null) mainHandler.removeCallbacks(visibilityExpiry);
+        visibilityExpiry = null;
+        running.set(false);
+        if (serverSocket != null) try { serverSocket.close(); } catch (IOException ignored) {}
+        serverSocket = null;
+    }
+
+    public boolean isAccepting() { return running.get(); }
+    public boolean isSessionActive() { return sessionBusy.get(); }
 
     private void acceptLoop() {
         while (running.get()) {
