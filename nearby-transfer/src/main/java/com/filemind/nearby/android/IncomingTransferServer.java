@@ -87,6 +87,7 @@ public final class IncomingTransferServer implements AutoCloseable {
             try {
                 socket = serverSocket.accept();
                 if (socket == null) continue;
+                if (!running.get()) { socket.close(); break; }
                 if (!sessionBusy.compareAndSet(false, true)) {
                     socket.close(); // Only one pending consent dialog/transfer is allowed at a time.
                     continue;
