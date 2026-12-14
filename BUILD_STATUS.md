@@ -1,6 +1,7 @@
 # Build status
 
-- Pure Java protocol tests: **10/10 passed** locally.
-- Android SDK / Gradle are not installed in the authoring container, so no local APK is claimed.
-- GitHub Actions workflow is configured to run Android Gradle compilation and upload `app-debug.apk` as an artifact after push.
-- Physical Bluetooth pairing and transfer tests are not performed; require two Android devices.
+- Pure Java protocol tests: PASS (10/10).
+- Android Gradle build: PASS (GitHub Actions run 49215243518, commit 583e7e89610e4051596863f66e6b656a8ec0669a).
+- Debug APK: built at app/build/outputs/apk/debug/app-debug.apk.
+- APK SHA-256: 01f50010535bf16705a856ef973fd71926a86a8b62e41f6e062756f1bd2b76d2.
+- Physical Bluetooth pairing/transfer: NOT TESTED; requires two Android devices.
