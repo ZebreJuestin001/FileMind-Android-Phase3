@@ -1,0 +1,276 @@
+import com.filemind.nearby.core.*;
+
+import java.io.*;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class CoreTests {
+    public static void main(String[] args) throws Exception {
+        testMetadataSanitization();
+        testStateMachineApprovalGate();
+        testChunkCrcRejectsCorruption();
+        testEndToEndTransferAndSha256();
+        testRejectSendsNoFileBytes();
+        testRejectedOfferNeverOpensSource();
+        testApprovedOfferOpensSourceOnlyAfterConsent();
+        testInterruptedTransferResumesAtLastAck();
+        testHashMismatchNeverSaves();
+        testCancelFrameIsRecognized();
+        System.out.println("PASS 10/10 core tests");
+    }
+
+    private static void testMetadataSanitization() {
+        String clean = TransferMetadata.sanitizeFileName("../../private\\secret.txt");
+        check(!clean.contains("/") && !clean.contains("\\") && !clean.startsWith("."), "filename sanitized");
+    }
+
+    private static void testStateMachineApprovalGate() {
+        TransferStateMachine sm = new TransferStateMachine();
+        sm.move(TransferStateMachine.State.CONNECTING);
+        sm.move(TransferStateMachine.State.WAITING_FOR_APPROVAL);
+        boolean blocked = false;
+        try { sm.move(TransferStateMachine.State.TRANSFERRING); }
+        catch (IllegalStateException expected) { blocked = true; }
+        check(blocked, "cannot transfer before approval");
+        sm.move(TransferStateMachine.State.APPROVED);
+        sm.move(TransferStateMachine.State.TRANSFERRING);
+    }
+
+    private static void testChunkCrcRejectsCorruption() throws Exception {
+        byte[] payload = new byte[]{1,2,3,4,5};
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        TransferProtocol.writeChunk(new DataOutputStream(bytes), 0, payload, payload.length);
+        byte[] encoded = bytes.toByteArray();
+        encoded[13] ^= 0x40;
+        boolean rejected = false;
+        try { TransferProtocol.readChunk(new DataInputStream(new ByteArrayInputStream(encoded))); }
+        catch (IOException expected) { rejected = expected.getMessage().contains("CRC"); }
+        check(rejected, "CRC mismatch rejected");
+    }
+
+    private static void testEndToEndTransferAndSha256() throws Exception {
+        byte[] payload = new byte[180_123]; new Random(7).nextBytes(payload);
+        String hash = sha256(payload);
+        TransferMetadata meta = TransferMetadata.create("sample.bin", "application/octet-stream", payload.length, hash);
+        PipedInputStream receiverInput = new PipedInputStream(128 * 1024);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(128 * 1024);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        File root = Files.createTempDirectory("filemind-transfer-test").toFile();
+        File destination = new File(root, "saved.bin");
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                new IncomingTransferSession(new File(root, "staging"), 0).receive(
+                    new DataInputStream(receiverInput), new DataOutputStream(receiverOutput),
+                    (m, offset, token) -> true,
+                    (staged, name, mime, token) -> Files.copy(staged.toPath(), destination.toPath()),
+                    new CancellationToken(), (done, total) -> {});
+            } catch (Throwable t) { receiverError[0] = t; }
+        });
+        receiver.start();
+        new OutgoingTransferSession().send(new ByteArrayInputStream(payload),
+                new DataInputStream(senderInput), new DataOutputStream(senderOutput), meta,
+                new CancellationToken(), (done, total) -> {});
+        receiver.join(10_000);
+        check(!receiver.isAlive(), "receiver completed");
+        if (receiverError[0] != null) throw new AssertionError("receiver failed", receiverError[0]);
+        check(destination.isFile(), "destination created");
+        check(Arrays.equals(payload, Files.readAllBytes(destination.toPath())), "file bytes match");
+    }
+
+    private static void testRejectSendsNoFileBytes() throws Exception {
+        byte[] payload = new byte[1024];
+        TransferMetadata meta = TransferMetadata.create("private.txt", "text/plain", payload.length, sha256(payload));
+        PipedInputStream receiverInput = new PipedInputStream(8192);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(8192);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        AtomicInteger consumed = new AtomicInteger();
+        Thread receiver = new Thread(() -> {
+            try {
+                TransferRequest request = TransferProtocol.readRequest(new DataInputStream(receiverInput));
+                check(request.fileName.equals("private.txt"), "only metadata request received");
+                check(receiverInput.available() == 0, "no hash or payload is sent before approval");
+                TransferProtocol.writeApproval(new DataOutputStream(receiverOutput), false, "USER_DECLINED");
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+        receiver.start();
+        InputStream counted = new FilterInputStream(new ByteArrayInputStream(payload)) {
+            @Override public int read(byte[] b, int off, int len) throws IOException {
+                int n = super.read(b, off, len); if (n > 0) consumed.addAndGet(n); return n;
+            }
+            @Override public int read() throws IOException { int v = super.read(); if (v >= 0) consumed.incrementAndGet(); return v; }
+        };
+        boolean rejected = false;
+        try {
+            new OutgoingTransferSession().send(counted, new DataInputStream(senderInput),
+                    new DataOutputStream(senderOutput), meta, new CancellationToken(), null);
+        } catch (OutgoingTransferSession.TransferRejectedException expected) { rejected = true; }
+        receiver.join(3000);
+        check(rejected, "sender sees receiver rejection");
+        check(consumed.get() == 0, "zero file bytes read before approval");
+    }
+
+
+
+    private static void testRejectedOfferNeverOpensSource() throws Exception {
+        TransferRequest offer = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "metadata-only.txt", "text/plain", 128);
+        PipedInputStream receiverInput = new PipedInputStream(8192);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(8192);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        AtomicInteger opened = new AtomicInteger();
+        Thread receiver = new Thread(() -> {
+            try {
+                TransferRequest request = TransferProtocol.readRequest(new DataInputStream(receiverInput));
+                check(request.fileName.equals("metadata-only.txt"), "offer metadata delivered");
+                check(receiverInput.available() == 0, "no hash or payload before consent");
+                TransferProtocol.writeApproval(new DataOutputStream(receiverOutput), false, "USER_DECLINED");
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+        receiver.start();
+        boolean rejected = false;
+        try {
+            new OutgoingTransferSession().send(offer, () -> {
+                opened.incrementAndGet();
+                throw new AssertionError("source must not be opened before consent");
+            }, new DataInputStream(senderInput), new DataOutputStream(senderOutput), new CancellationToken(), null);
+        } catch (OutgoingTransferSession.TransferRejectedException expected) { rejected = true; }
+        receiver.join(3000);
+        check(rejected, "receiver rejection is propagated");
+        check(opened.get() == 0, "source provider is never opened on rejection");
+    }
+
+
+    private static void testApprovedOfferOpensSourceOnlyAfterConsent() throws Exception {
+        byte[] payload = new byte[77_777]; new Random(33).nextBytes(payload);
+        TransferRequest offer = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "deferred.bin", "application/octet-stream", payload.length);
+        PipedInputStream receiverInput = new PipedInputStream(128 * 1024);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(128 * 1024);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        File root = Files.createTempDirectory("filemind-deferred-test").toFile();
+        File saved = new File(root, "deferred.bin");
+        AtomicInteger opens = new AtomicInteger();
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try { new IncomingTransferSession(new File(root, "staging"), 0).receive(
+                    new DataInputStream(receiverInput), new DataOutputStream(receiverOutput),
+                    (request, offset, token) -> true,
+                    (staged, name, mime, token) -> Files.copy(staged.toPath(), saved.toPath()),
+                    new CancellationToken(), null); }
+            catch (Throwable t) { receiverError[0] = t; }
+        });
+        receiver.start();
+        new OutgoingTransferSession().send(offer, () -> {
+            opens.incrementAndGet();
+            return new ByteArrayInputStream(payload);
+        }, new DataInputStream(senderInput), new DataOutputStream(senderOutput), new CancellationToken(), null);
+        receiver.join(5000);
+        check(!receiver.isAlive(), "deferred receiver completes");
+        if (receiverError[0] != null) throw new AssertionError("deferred receiver failed", receiverError[0]);
+        check(opens.get() == 2, "source opens only after approval for digest and streaming");
+        check(Arrays.equals(payload, Files.readAllBytes(saved.toPath())), "deferred path saves exact bytes");
+    }
+
+    private static void testInterruptedTransferResumesAtLastAck() throws Exception {
+        byte[] payload = new byte[90_000]; new Random(19).nextBytes(payload);
+        TransferMetadata meta = TransferMetadata.create("resume.bin", "application/octet-stream", payload.length, sha256(payload));
+        File root = Files.createTempDirectory("filemind-resume-test").toFile();
+        File staging = new File(root, "staging");
+        PipedInputStream receiverIn1 = new PipedInputStream(128 * 1024);
+        PipedOutputStream senderOut1 = new PipedOutputStream(receiverIn1);
+        PipedInputStream senderIn1 = new PipedInputStream(128 * 1024);
+        PipedOutputStream receiverOut1 = new PipedOutputStream(senderIn1);
+        Throwable[] firstError = new Throwable[1];
+        Thread firstReceiver = new Thread(() -> {
+            try { new IncomingTransferSession(staging, 0).receive(new DataInputStream(receiverIn1),
+                    new DataOutputStream(receiverOut1), (m, off, token) -> true,
+                    (f, n, t, token) -> { throw new AssertionError("must not save incomplete file"); }, new CancellationToken(), null); }
+            catch (Throwable t) { firstError[0] = t; }
+        });
+        firstReceiver.start();
+        DataOutputStream out1 = new DataOutputStream(senderOut1);
+        DataInputStream in1 = new DataInputStream(senderIn1);
+        TransferProtocol.writeRequest(out1, meta);
+        TransferProtocol.Decision approval = TransferProtocol.readApproval(in1);
+        check(approval.accepted, "first attempt approved");
+        TransferProtocol.writeHash(out1, meta.sha256);
+        TransferProtocol.Decision firstDecision = TransferProtocol.readResumeDecision(in1, payload.length);
+        check(firstDecision.accepted && firstDecision.resumeOffset == 0, "first attempt accepted at zero");
+        int firstChunk = TransferProtocol.CHUNK_BYTES;
+        TransferProtocol.writeChunk(out1, 0, payload, firstChunk);
+        check(TransferProtocol.readAck(in1) == firstChunk, "first chunk acknowledged");
+        senderOut1.close(); // Simulate link loss after a durable ACK.
+        firstReceiver.join(5000);
+        check(!firstReceiver.isAlive(), "interrupted receiver ended");
+        check(new File(staging, meta.transferId + ".part").length() == firstChunk, "only acknowledged bytes retained");
+
+        PipedInputStream receiverIn2 = new PipedInputStream(128 * 1024);
+        PipedOutputStream senderOut2 = new PipedOutputStream(receiverIn2);
+        PipedInputStream senderIn2 = new PipedInputStream(128 * 1024);
+        PipedOutputStream receiverOut2 = new PipedOutputStream(senderIn2);
+        File saved = new File(root, "resume-saved.bin");
+        Throwable[] secondError = new Throwable[1];
+        Thread secondReceiver = new Thread(() -> {
+            try { new IncomingTransferSession(staging, 0).receive(new DataInputStream(receiverIn2),
+                    new DataOutputStream(receiverOut2), (m, off, token) -> true,
+                    (f, n, t, token) -> Files.copy(f.toPath(), saved.toPath()), new CancellationToken(), null); }
+            catch (Throwable t) { secondError[0] = t; }
+        });
+        secondReceiver.start();
+        new OutgoingTransferSession().send(new ByteArrayInputStream(payload), new DataInputStream(senderIn2),
+                new DataOutputStream(senderOut2), meta, new CancellationToken(), null);
+        secondReceiver.join(5000);
+        check(!secondReceiver.isAlive(), "resumed receiver ended");
+        if (secondError[0] != null) throw new AssertionError("resume failed", secondError[0]);
+        check(Arrays.equals(payload, Files.readAllBytes(saved.toPath())), "resumed file matches original");
+    }
+
+    private static void testHashMismatchNeverSaves() throws Exception {
+        byte[] payload = "actual bytes".getBytes("UTF-8");
+        TransferMetadata meta = TransferMetadata.create("tampered.txt", "text/plain", payload.length, sha256("different".getBytes("UTF-8")));
+        PipedInputStream receiverIn = new PipedInputStream(8192);
+        PipedOutputStream senderOut = new PipedOutputStream(receiverIn);
+        PipedInputStream senderIn = new PipedInputStream(8192);
+        PipedOutputStream receiverOut = new PipedOutputStream(senderIn);
+        File root = Files.createTempDirectory("filemind-hash-test").toFile();
+        AtomicInteger saves = new AtomicInteger();
+        Thread receiver = new Thread(() -> {
+            try { new IncomingTransferSession(root, 0).receive(new DataInputStream(receiverIn), new DataOutputStream(receiverOut),
+                    (m, off, token) -> true, (f, n, t, token) -> saves.incrementAndGet(), new CancellationToken(), null); }
+            catch (Exception e) { throw new RuntimeException(e); }
+        });
+        receiver.start();
+        boolean failed = false;
+        try { new OutgoingTransferSession().send(new ByteArrayInputStream(payload), new DataInputStream(senderIn),
+                new DataOutputStream(senderOut), meta, new CancellationToken(), null); }
+        catch (IOException expected) { failed = expected.getMessage().contains("FAILED"); }
+        receiver.join(5000);
+        check(failed, "sender receives checksum failure");
+        check(saves.get() == 0, "bad hash never reaches destination writer");
+    }
+
+
+    private static void testCancelFrameIsRecognized() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        TransferProtocol.writeCancel(new DataOutputStream(bytes), "USER_CANCELLED");
+        boolean cancelled = false;
+        try { TransferProtocol.readChunk(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))); }
+        catch (TransferProtocol.RemoteCancelledException expected) { cancelled = true; }
+        check(cancelled, "explicit cancel frame recognized by receiver");
+    }
+
+    private static String sha256(byte[] data) throws Exception {
+        byte[] hash = MessageDigest.getInstance("SHA-256").digest(data);
+        StringBuilder b = new StringBuilder(); for (byte x : hash) b.append(String.format("%02x", x & 0xff));
+        return b.toString();
+    }
+    private static void check(boolean condition, String label) { if (!condition) throw new AssertionError(label); }
+}

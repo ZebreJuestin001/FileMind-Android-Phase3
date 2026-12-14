@@ -1,28 +1,62 @@
 # FileMind — Android Phase 3 baseline + Nearby Transfer P1
 
-This repository was empty when this implementation started (0 KB, no commits or branches). This commit creates a new Android Studio Java baseline and integrates a Bluetooth Classic/RFCOMM transfer app. It does not claim to restore undocumented legacy Phase 1–3 code that was not present in the repository.
+> This repository was empty when this implementation started. This commit establishes a clean Android Studio project baseline and integrates the existing Nearby Transfer Engine. It does **not** claim to restore undocumented Phase 1–3 legacy features that were not present in the repository.
 
-## P1 delivered
-- Discover nearby FileMind peers and select a user-picked file.
-- Sender confirms the target; receiver must explicitly accept each request.
-- Before consent, only transfer ID, sanitized display name, MIME type and size are sent. The source stream is not opened and SHA-256 is not calculated until acceptance.
-- Progress, explicit cancel, interrupted retry/resume, CRC32 chunks, SHA-256 final verification.
-- User-selected SAF destination directory and local SQLite transfer history.
-- Default invisible; user explicitly enables system discoverability for 120 seconds (system maximum 300 seconds).
-- Foreground-only; leaving the screen closes sockets. No silent background scanning or receiving.
+## Delivered in this baseline
 
-## P2 backlog
-- LAN transfer, QR pairing, cross-device clipboard and folder batch transfer.
+- Native Android Java application shell (`app/`) with a simple foreground UI.
+- Nearby Bluetooth file transfer library (`nearby-transfer/`) using Bluetooth Classic + secure RFCOMM.
+- Device discovery, user-selected file, target confirmation, receiver consent dialog, progress, cancellation, retry/resume protocol, CRC32 chunk checks, SHA-256 final verification, SAF destination directory, and local SQLite history.
+- Visibility is off by default. Receiver visibility is requested only after the user taps the receive action, using Android's system discoverability confirmation for 120 seconds (bounded by 300 seconds).
+- No silent background scan or transfer. Leaving the foreground closes sockets and preserves only acknowledged partial data for a later, newly approved retry.
+- Source bytes and SHA-256 are not opened/calculated until the receiver explicitly accepts the offer. Before consent, only transfer ID, display filename, MIME type, and file size are sent. The app reads size/name/type from the document provider metadata; it refuses providers that cannot report size without reading file bytes.
+- Interrupted sends can be retried against the same visible peer and filename/size. The previous transfer ID is reused; the receiver revalidates the digest after fresh consent before reusing its partial file.
+- GitHub Actions builds a Debug APK and uploads it as a workflow artifact.
 
-## Compatibility
-- minSdk 24 / compileSdk 35 / targetSdk 35.
-- Android 7–11: legacy Bluetooth permissions; fine location runtime permission for Classic discovery.
-- Android 12+: BLUETOOTH_SCAN, BLUETOOTH_CONNECT and receiver-side BLUETOOTH_ADVERTISE.
-- SAF file selection and destination folder permission; no MANAGE_EXTERNAL_STORAGE.
-- Both devices need compatible FileMind builds and Bluetooth Classic/RFCOMM. BLE-only devices and iOS RFCOMM are not supported; this is not generic OPP interoperability.
+## P1 / P2 feature list
 
-## Build
-The workflow reconstructs the source bundle, runs 10 pure-Java protocol tests, builds the Debug APK and publishes source/APK artifacts. Local build requires JDK 17, Gradle 8.11.1 and Android SDK Platform 35:
-`gradle :app:assembleDebug :nearby-transfer:assembleRelease`
+- **P1:** Bluetooth nearby transfer: device discovery, both-side intent, receiver's explicit approval, progress, retry/resume, integrity verification, transfer history, time-limited visibility, privacy-preserving rejection.
+- **P2:** LAN transfer, QR pairing, cross-device clipboard, batch folder transfer.
 
-Physical pairing and radio transfer still require two real Android devices.
+## Android compatibility
+
+- `minSdk 24`, `compileSdk 35`, `targetSdk 35`.
+- Android 7–11: legacy Bluetooth permissions; `ACCESS_FINE_LOCATION` runtime permission is requested for Classic discovery.
+- Android 12+: runtime `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`, and (receiver) `BLUETOOTH_ADVERTISE`.
+- Android 11+: system Storage Access Framework is used for source selection and destination directory permission; no `MANAGE_EXTERNAL_STORAGE`.
+- Both peers must run a compatible FileMind build and support Bluetooth Classic/RFCOMM. This is not generic OPP interoperability and does not support iOS RFCOMM. BLE-only hardware cannot use this transport.
+
+## Build locally
+
+Install JDK 17, Android SDK Platform 35, Build Tools 35.0.0, and Gradle 8.11.1 or use Android Studio:
+
+```bash
+gradle :app:assembleDebug
+gradle :nearby-transfer:assembleRelease
+./tests/run-core-tests.sh
+```
+
+Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Tests and evidence
+
+`tests/run-core-tests.sh` runs deterministic pure-Java protocol tests without Android hardware. GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
+
+## Security boundaries
+
+- The receiver's consent is per transfer request and per retry.
+- Pairing approval is not file-receive approval.
+- No source bytes or digest are accessed before receiver approval.
+- Secure RFCOMM only; no insecure fallback.
+- No Bluetooth MAC address or source file path is stored in transfer history.
+- Receiver writes into an app-private staging area, verifies SHA-256, then copies to the user-selected SAF directory.
+- No background service is started in P1.
+
+## Project structure
+
+```text
+app/                 Native Android app and foreground UI
+nearby-transfer/     Reusable Bluetooth transfer library
+tests/               Pure Java protocol and state-machine tests
+.github/workflows/   Android CI and APK artifact build
+```

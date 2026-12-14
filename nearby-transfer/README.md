@@ -1,0 +1,43 @@
+# Nearby Transfer Engine P1
+
+Reusable Android Java library for FileMind Bluetooth Classic file transfer.
+
+## Security invariant
+
+`UriTransferSource.prepare()` reads only SAF provider metadata (`DISPLAY_NAME`, `SIZE`, MIME type and, if needed, descriptor length). It does not open or read the file content. `OutgoingTransferSession.send(TransferRequest, SourceProvider, ...)` first sends the request and waits for the receiver's approval. Only after approval does it call `SourceProvider.open()` to compute SHA-256, negotiate resume, and open a second stream for transfer. A rejected/expired request never opens the source stream.
+
+Pre-consent request fields are limited to transfer UUID, sanitized display name, MIME type and size. No path, digest, or file bytes are transmitted before approval.
+
+## Components
+
+- `BluetoothPermissionPolicy`: Android version-aware sender/receiver permissions.
+- `BluetoothDiscoveryController`: foreground Classic discovery.
+- `BluetoothVisibility`: explicit system discoverability intent, default 120 seconds, capped at 300.
+- `BluetoothRfcomm`: secure RFCOMM sockets only.
+- `ReceiverConsentGate`: UI decision bridge; timeout rejects.
+- `OutgoingTransferClient` / `IncomingTransferServer`: socket lifecycle.
+- `OutgoingTransferSession` / `IncomingTransferSession`: protocol, resume, chunk ACKs and final SHA-256.
+- `SafDirectoryWriter`: write verified file to a user-selected SAF tree.
+- `TransferHistoryDb`: minimal local history and interrupted transfer lookup.
+
+## Transfer protocol
+
+- 32 KiB chunks; CRC32 per chunk.
+- Receiver writes and `fsync`s each accepted chunk before ACK.
+- Receiver keeps acknowledged partial data after link loss; explicit user cancel deletes it.
+- Retry uses the same transfer UUID and requires a new receiver approval. Partial data is reused only if transfer UUID, name, size and SHA-256 match.
+- Final SHA-256 is recalculated on the receiver before saving to SAF.
+
+## Android compatibility
+
+`minSdk 24`, `compileSdk 35`. Android 7–11 uses legacy Bluetooth permissions and fine location at runtime for Classic discovery. Android 12+ uses `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`, and receiver-side `BLUETOOTH_ADVERTISE`. SAF is used instead of broad storage permission.
+
+Both devices must run FileMind and support Bluetooth Classic/RFCOMM. BLE-only devices and iOS RFCOMM are unsupported. This is not generic Bluetooth OPP interoperability.
+
+## Integration
+
+Include `:nearby-transfer` in `settings.gradle` and `implementation project(':nearby-transfer')` in the app module. See the root README and `app/src/main/java/com/filemind/app/MainActivity.java` for the P1 UI integration.
+
+## Tests
+
+Run `./tests/run-core-tests.sh`. Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.

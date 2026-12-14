@@ -1,0 +1,192 @@
+package com.filemind.nearby.core;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.util.Objects;
+import java.util.Properties;
+
+/** Receiver-side session. No file-data frame is accepted until the consent callback returns true. */
+public final class IncomingTransferSession {
+    public enum Outcome { REJECTED, STORAGE_INSUFFICIENT, CHECKSUM_FAILED, COMPLETED }
+    public interface ConsentHandler {
+        /** Must return only after a real user action; timeout/null must be treated as rejection. */
+        boolean awaitExplicitConsent(TransferRequest request, long resumeOffset, CancellationToken cancellation) throws InterruptedException;
+    }
+    public interface DestinationWriter {
+        void saveVerifiedFile(File stagedFile, String fileName, String mimeType, CancellationToken cancellation) throws IOException;
+    }
+    public interface ProgressListener { void onProgress(long transferred, long total); }
+
+    private final File stagingDirectory;
+    private final long minimumFreeBytes;
+    private static final long PARTIAL_TTL_MS = 7L * 24 * 60 * 60 * 1000;
+
+    public IncomingTransferSession(File stagingDirectory, long minimumFreeBytes) throws IOException {
+        this.stagingDirectory = Objects.requireNonNull(stagingDirectory);
+        this.minimumFreeBytes = Math.max(0, minimumFreeBytes);
+        if (!stagingDirectory.exists() && !stagingDirectory.mkdirs()) throw new IOException("CANNOT_CREATE_STAGING_DIR");
+        if (!stagingDirectory.isDirectory()) throw new IOException("STAGING_PATH_NOT_DIRECTORY");
+        pruneExpiredPartials();
+    }
+
+    private void pruneExpiredPartials() {
+        File[] files = stagingDirectory.listFiles();
+        if (files == null) return;
+        long cutoff = System.currentTimeMillis() - PARTIAL_TTL_MS;
+        for (File f : files) {
+            if (!f.isFile() || f.lastModified() >= cutoff) continue;
+            if (f.getName().endsWith(".part")) {
+                safeDelete(f);
+                safeDelete(new File(stagingDirectory, f.getName().substring(0, f.getName().length() - 5) + ".properties"));
+            } else if (f.getName().endsWith(".properties.tmp")) {
+                safeDelete(f);
+            }
+        }
+    }
+
+    public Outcome receive(DataInputStream in, DataOutputStream out, ConsentHandler consent,
+                           DestinationWriter destination, CancellationToken cancellation,
+                           ProgressListener progress) throws IOException, InterruptedException {
+        TransferRequest request = TransferProtocol.readRequest(in);
+        File part = new File(stagingDirectory, request.transferId + ".part");
+        File sidecar = new File(stagingDirectory, request.transferId + ".properties");
+        long candidateOffset = matchesRequest(sidecar, request) && part.isFile() && part.length() <= request.sizeBytes
+                ? part.length() : 0;
+
+        boolean accepted = false;
+        try { accepted = consent != null && consent.awaitExplicitConsent(request, candidateOffset, cancellation); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); throw e; }
+        if (cancellation.isCancelled()) {
+            safeDelete(part); safeDelete(sidecar);
+            throw new CancellationToken.TransferCancelledException();
+        }
+        if (!accepted) {
+            TransferProtocol.writeApproval(out, false, "USER_DECLINED_OR_TIMEOUT");
+            return Outcome.REJECTED;
+        }
+        TransferProtocol.writeApproval(out, true, "");
+
+        // Content fingerprint is exchanged only after the receiver has explicitly approved.
+        String suppliedHash;
+        try { suppliedHash = TransferProtocol.readHash(in); }
+        catch (TransferProtocol.RemoteCancelledException e) { safeDelete(part); safeDelete(sidecar); throw e; }
+        catch (IOException e) {
+            if (cancellation.isCancelled()) { safeDelete(part); safeDelete(sidecar); throw new CancellationToken.TransferCancelledException(); }
+            throw e;
+        }
+        TransferMetadata metadata = new TransferMetadata(request.transferId, request.fileName,
+                request.mimeType, request.sizeBytes, suppliedHash);
+        boolean reusable = matches(sidecar, metadata) && part.isFile() && part.length() <= metadata.sizeBytes;
+        if (!reusable) { safeDelete(part); safeDelete(sidecar); }
+        long offset = reusable ? part.length() : 0;
+
+        long available = stagingDirectory.getUsableSpace();
+        long required = Math.max(0, metadata.sizeBytes - offset) + minimumFreeBytes;
+        if (available >= 0 && available < required) {
+            TransferProtocol.writeResumeDecision(out, false, 0, "STORAGE_INSUFFICIENT");
+            return Outcome.STORAGE_INSUFFICIENT;
+        }
+        writeSidecar(sidecar, metadata);
+        TransferProtocol.writeResumeDecision(out, true, offset, "");
+
+        try (RandomAccessFile raf = new RandomAccessFile(part, "rw")) {
+            raf.setLength(offset);
+            if (progress != null) progress.onProgress(offset, metadata.sizeBytes);
+            while (offset < metadata.sizeBytes) {
+                cancellation.throwIfCancelled();
+                TransferProtocol.Chunk chunk = TransferProtocol.readChunk(in);
+                if (chunk.offset != offset) throw new IOException("CHUNK_OFFSET_MISMATCH");
+                if (chunk.bytes.length > metadata.sizeBytes - offset) throw new IOException("CHUNK_EXCEEDS_FILE_SIZE");
+                raf.seek(offset); raf.write(chunk.bytes);
+                raf.getFD().sync(); // ACK only after the accepted prefix is flushed to disk.
+                offset += chunk.bytes.length;
+                TransferProtocol.writeAck(out, offset);
+                if (progress != null) progress.onProgress(offset, metadata.sizeBytes);
+            }
+        } catch (TransferProtocol.RemoteCancelledException | CancellationToken.TransferCancelledException e) {
+            safeDelete(part); safeDelete(sidecar);
+            throw e;
+        } catch (IOException e) {
+            if (cancellation.isCancelled()) {
+                safeDelete(part); safeDelete(sidecar);
+                throw new CancellationToken.TransferCancelledException();
+            }
+            // Keep a validated prefix for a later user-approved resume after link loss.
+            throw e;
+        }
+
+        cancellation.throwIfCancelled();
+        String declaredHash;
+        try { declaredHash = TransferProtocol.readComplete(in); }
+        catch (TransferProtocol.RemoteCancelledException e) { safeDelete(part); safeDelete(sidecar); throw e; }
+        catch (IOException e) {
+            if (cancellation.isCancelled()) { safeDelete(part); safeDelete(sidecar); throw new CancellationToken.TransferCancelledException(); }
+            throw e;
+        }
+        if (!metadata.sha256.equalsIgnoreCase(declaredHash)) {
+            safeDelete(part); safeDelete(sidecar);
+            TransferProtocol.writeResult(out, false, "SENDER_HASH_MISMATCH");
+            return Outcome.CHECKSUM_FAILED;
+        }
+        String actualHash = TransferDigest.sha256(part);
+        if (!metadata.sha256.equals(actualHash)) {
+            safeDelete(part); safeDelete(sidecar);
+            TransferProtocol.writeResult(out, false, "SHA256_MISMATCH");
+            return Outcome.CHECKSUM_FAILED;
+        }
+        cancellation.throwIfCancelled();
+        try {
+            destination.saveVerifiedFile(part, metadata.fileName, metadata.mimeType, cancellation);
+            TransferProtocol.writeResult(out, true, "OK");
+            safeDelete(part); safeDelete(sidecar);
+            return Outcome.COMPLETED;
+        } catch (IOException e) {
+            if (cancellation.isCancelled()) {
+                safeDelete(part); safeDelete(sidecar);
+                throw new CancellationToken.TransferCancelledException();
+            }
+            TransferProtocol.writeResult(out, false, "SAVE_FAILED: " + safeMessage(e));
+            throw e;
+        }
+    }
+
+    private static boolean matchesRequest(File sidecar, TransferRequest request) {
+        if (!sidecar.isFile()) return false;
+        Properties p = new Properties();
+        try (java.io.FileInputStream in = new java.io.FileInputStream(sidecar)) {
+            p.load(in);
+            return request.transferId.equals(p.getProperty("id"))
+                    && Long.toString(request.sizeBytes).equals(p.getProperty("size"))
+                    && request.fileName.equals(p.getProperty("name"));
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static boolean matches(File sidecar, TransferMetadata m) {
+        if (!sidecar.isFile()) return false;
+        Properties p = new Properties();
+        try (java.io.FileInputStream in = new java.io.FileInputStream(sidecar)) {
+            p.load(in);
+            return m.transferId.equals(p.getProperty("id"))
+                    && m.sha256.equals(p.getProperty("sha256"))
+                    && Long.toString(m.sizeBytes).equals(p.getProperty("size"))
+                    && m.fileName.equals(p.getProperty("name"));
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static void writeSidecar(File file, TransferMetadata m) throws IOException {
+        Properties p = new Properties();
+        p.setProperty("id", m.transferId); p.setProperty("sha256", m.sha256);
+        p.setProperty("size", Long.toString(m.sizeBytes)); p.setProperty("name", m.fileName);
+        File temp = new File(file.getParentFile(), file.getName() + ".tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) { p.store(out, "FileMind pending transfer"); }
+        if (!temp.renameTo(file)) { safeDelete(file); if (!temp.renameTo(file)) throw new IOException("SIDECAR_COMMIT_FAILED"); }
+    }
+
+    private static void safeDelete(File file) { if (file != null && file.exists()) file.delete(); }
+    private static String safeMessage(Exception e) {
+        String m = e.getMessage(); return m == null ? e.getClass().getSimpleName() : m.substring(0, Math.min(120, m.length()));
+    }
+}

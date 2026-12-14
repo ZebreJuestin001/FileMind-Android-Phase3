@@ -1,0 +1,14 @@
+{
+  "core_tests": {"passed": 10, "failed": 0, "status": "PASS", "scope": "pure Java protocol and state-machine tests"},
+  "android_gradle_build": {"status": "PENDING_GITHUB_ACTIONS", "note": "No Android SDK or Gradle in authoring container."},
+  "apk": {"status": "NOT_YET_BUILT"},
+  "physical_bluetooth": {"status": "NOT_TESTED", "note": "Requires two physical Android devices."},
+  "security_checks": {
+    "receiver_consent_before_source_open": "PASS",
+    "no_digest_before_consent": "PASS",
+    "no_file_bytes_before_consent": "PASS",
+    "secure_rfcomm_only": "SOURCE_REVIEWED",
+    "default_visibility_off": "SOURCE_REVIEWED",
+    "foreground_only_transfer": "SOURCE_REVIEWED"
+  }
+}
