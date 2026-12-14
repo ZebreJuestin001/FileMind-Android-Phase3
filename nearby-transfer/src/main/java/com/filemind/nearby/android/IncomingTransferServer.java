@@ -111,8 +111,10 @@ public final class IncomingTransferServer implements AutoCloseable {
             result = outcome.name();
             activeTokens.remove(token);
         } catch (IOException e) {
-            listener.onError(classify(e), e);
+            result = classify(e);
+            listener.onError(result, e);
         } catch (InterruptedException e) {
+            result = "INTERRUPTED";
             Thread.currentThread().interrupt(); listener.onError("SESSION_INTERRUPTED", e);
         } finally {
             activeTokens.remove(token);
@@ -131,9 +133,11 @@ public final class IncomingTransferServer implements AutoCloseable {
     private static String classify(IOException e) {
         String m = e.getMessage() == null ? "" : e.getMessage();
         if (m.contains("REMOTE_CANCELLED") || m.contains("TRANSFER_CANCELLED")) return "CANCELLED";
-        if (m.contains("SHA256") || m.contains("HASH")) return "CHECKSUM_FAILED";
+        if (m.contains("SHA256") || m.contains("HASH") || m.contains("CRC")) return "CHECKSUM_FAILED";
         if (m.contains("STORAGE")) return "STORAGE_INSUFFICIENT";
         if (m.contains("PERMISSION")) return "PERMISSION_DENIED";
+        if (m.contains("SAVE_FAILED") || m.contains("DESTINATION")) return "SAVE_FAILED";
+        if (m.contains("SOURCE")) return "SOURCE_UNAVAILABLE";
         return "TRANSFER_INTERRUPTED_OR_FAILED";
     }
 
