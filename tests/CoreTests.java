@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class CoreTests {
     public static void main(String[] args) throws Exception {
         testMetadataSanitization();
+        testResumeSidecarRetainedForActivePartial();
+        testExpiredPartialsArePruned();
         testStateMachineApprovalGate();
         testChunkCrcRejectsCorruption();
         testEndToEndTransferAndSha256();
@@ -19,12 +21,47 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 10/10 core tests");
+        System.out.println("PASS 12/12 core tests");
     }
 
     private static void testMetadataSanitization() {
         String clean = TransferMetadata.sanitizeFileName("../../private\\secret.txt");
         check(!clean.contains("/") && !clean.contains("\\") && !clean.startsWith("."), "filename sanitized");
+        String spoof = "invoice" + ((char) 0x202E) + "gpj.exe";
+        check(!TransferMetadata.sanitizeFileName(spoof).contains(String.valueOf((char) 0x202E)),
+                "Unicode bidi override removed from filename");
+    }
+
+
+    private static void testResumeSidecarRetainedForActivePartial() throws Exception {
+        File staging = Files.createTempDirectory("filemind-active-partial").toFile();
+        String id = java.util.UUID.randomUUID().toString();
+        File part = new File(staging, id + ".part");
+        File sidecar = new File(staging, id + ".properties");
+        Files.write(part.toPath(), new byte[]{1, 2, 3});
+        Files.write(sidecar.toPath(), new byte[]{4, 5, 6});
+        long old = System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000;
+        check(sidecar.setLastModified(old), "sidecar timestamp set to old");
+        check(part.setLastModified(System.currentTimeMillis()), "active partial timestamp refreshed");
+        new IncomingTransferSession(staging, 0);
+        check(part.isFile() && sidecar.isFile(),
+                "active partial retains old sidecar for next resume");
+    }
+
+    private static void testExpiredPartialsArePruned() throws Exception {
+        File staging = Files.createTempDirectory("filemind-expired-partial").toFile();
+        String id = java.util.UUID.randomUUID().toString();
+        File part = new File(staging, id + ".part");
+        File sidecar = new File(staging, id + ".properties");
+        File orphan = new File(staging, java.util.UUID.randomUUID() + ".properties");
+        Files.write(part.toPath(), new byte[]{1});
+        Files.write(sidecar.toPath(), new byte[]{2});
+        Files.write(orphan.toPath(), new byte[]{3});
+        long old = System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000;
+        part.setLastModified(old); sidecar.setLastModified(old); orphan.setLastModified(old);
+        new IncomingTransferSession(staging, 0);
+        check(!part.exists() && !sidecar.exists(), "expired partial and matching sidecar pruned");
+        check(!orphan.exists(), "expired orphan sidecar pruned");
     }
 
     private static void testStateMachineApprovalGate() {
