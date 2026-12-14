@@ -9,4 +9,4 @@
 
 Run `gradle :app:assembleDebug`. The CI workflow runs the same command on GitHub-hosted Ubuntu with Android SDK Platform 35 and publishes `app-debug.apk` as the `filemind-debug-apk` artifact.
 
-This source tree was created because the linked Phase3 repository was empty (0 KB, no commits, no branches). It is a new, buildable baseline, not a merge of legacy source that was not available.
+The current repository contains the Android app and reusable Nearby Transfer library. It is a clean baseline created because undocumented legacy Phase 1–3 source was not available when the project was bootstrapped; it does not claim to restore unseen legacy features.
