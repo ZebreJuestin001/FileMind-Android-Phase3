@@ -3,4 +3,4 @@
 - P1：蓝牙近场互传：附近设备发现、发送方选文件、接收方明确同意、传输进度、取消/重试、断点续传、完整性校验、保存到指定目录、传输记录、限时可见、拒绝不泄露、前台可见操作、不静默后台传输。
 - P2：扩展传输：局域网互传、扫码配对、跨设备剪贴板、批量传文件夹。
 
-P1 acceptance invariant: receiver approval must occur before opening the source stream, hashing the file, or sending any file bytes. The pre-consent request is limited to transfer ID, sanitized display name, MIME type, and size.
+P1 hardening: expired consent dialogs are dismissed; active resume sidecars are retained; stale partials are pruned; SAF destination bytes are read back and SHA-256 verified; receiver staging uses app-private persistent files.\n\nP1 acceptance invariant: receiver approval must occur before opening the source stream, hashing the file, or sending any file bytes. The pre-consent request is limited to transfer ID, sanitized display name, MIME type, and size.
