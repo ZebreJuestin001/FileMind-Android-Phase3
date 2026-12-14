@@ -36,15 +36,31 @@ public final class IncomingTransferSession {
         File[] files = stagingDirectory.listFiles();
         if (files == null) return;
         long cutoff = System.currentTimeMillis() - PARTIAL_TTL_MS;
+        // The partial file's mtime is refreshed as chunks are written. Do not delete its
+        // older sidecar while the data is still active, or the next retry would discard it.
         for (File f : files) {
-            if (!f.isFile() || f.lastModified() >= cutoff) continue;
-            if (f.getName().endsWith(".part")) {
+            if (f.isFile() && f.getName().endsWith(".part") && isExpired(f, cutoff)) {
                 safeDelete(f);
-                safeDelete(new File(stagingDirectory, f.getName().substring(0, f.getName().length() - 5) + ".properties"));
-            } else if (f.getName().endsWith(".properties.tmp")) {
-                safeDelete(f);
+                safeDelete(new File(stagingDirectory,
+                        f.getName().substring(0, f.getName().length() - 5) + ".properties"));
             }
         }
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if (name.endsWith(".properties.tmp") && isExpired(f, cutoff)) {
+                safeDelete(f);
+            } else if (name.endsWith(".properties")) {
+                String id = name.substring(0, name.length() - ".properties".length());
+                File part = new File(stagingDirectory, id + ".part");
+                if (!part.exists() && isExpired(f, cutoff)) safeDelete(f);
+            }
+        }
+    }
+
+    private static boolean isExpired(File file, long cutoff) {
+        long modified = file.lastModified();
+        return modified > 0 && modified < cutoff;
     }
 
     public Outcome receive(DataInputStream in, DataOutputStream out, ConsentHandler consent,
@@ -172,7 +188,8 @@ public final class IncomingTransferSession {
             return m.transferId.equals(p.getProperty("id"))
                     && m.sha256.equals(p.getProperty("sha256"))
                     && Long.toString(m.sizeBytes).equals(p.getProperty("size"))
-                    && m.fileName.equals(p.getProperty("name"));
+                    && m.fileName.equals(p.getProperty("name"))
+                    && m.mimeType.equals(p.getProperty("mime", "application/octet-stream"));
         } catch (Exception ignored) { return false; }
     }
 
@@ -180,8 +197,12 @@ public final class IncomingTransferSession {
         Properties p = new Properties();
         p.setProperty("id", m.transferId); p.setProperty("sha256", m.sha256);
         p.setProperty("size", Long.toString(m.sizeBytes)); p.setProperty("name", m.fileName);
+        p.setProperty("mime", m.mimeType);
         File temp = new File(file.getParentFile(), file.getName() + ".tmp");
-        try (java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) { p.store(out, "FileMind pending transfer"); }
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) {
+            p.store(out, "FileMind pending transfer");
+            out.getFD().sync();
+        }
         if (!temp.renameTo(file)) { safeDelete(file); if (!temp.renameTo(file)) throw new IOException("SIDECAR_COMMIT_FAILED"); }
     }
 
