@@ -344,8 +344,20 @@ public final class MainActivity extends Activity {
                 TransferRequest req = incomingRequest;
                 if (req != null) history.add(req.transferId, "IN", incomingPeer, req.fileName,
                         req.sizeBytes, null, resultCode, "");
-                main.post(() -> { progressText.setText("接收结果：" + resultCode); showHistory(); });
                 incomingRequest = null;
+                main.post(() -> {
+                    progressText.setText("接收结果：" + resultCode);
+                    showHistory();
+                    // Once an expired visibility window's last accepted session ends, release
+                    // the receiver object so the user can explicitly open a fresh window.
+                    IncomingTransferServer server = receiverServer;
+                    if (server != null && !server.isAccepting() && !server.isSessionActive()) {
+                        server.close();
+                        if (receiverServer == server) receiverServer = null;
+                        stopReceiveButton.setEnabled(false);
+                        statusText.setText("传输已结束，限时可见窗口已关闭。再次接收需要重新开启。");
+                    }
+                });
             }
             @Override public void onProgress(long transferred, long total) {
                 main.post(() -> updateProgress(transferred, total));
@@ -365,11 +377,16 @@ public final class MainActivity extends Activity {
             progressText.setText("等待附近设备发送请求…");
             main.postDelayed(() -> {
                 // A previous visibility timer must never clear a newer receiver instance.
+                // Expiry stops discovery/listening for new peers, but an accepted transfer continues.
                 if (receiverServer == startedServer) {
-                    startedServer.close();
-                    receiverServer = null;
-                    stopReceiveButton.setEnabled(false);
-                    statusText.setText("限时接收窗口已结束。再次接收需要重新开启可见性。");
+                    startedServer.expireVisibility();
+                    statusText.setText("限时可见窗口已结束；已建立的传输会继续完成，不再接受新连接。");
+                    if (!startedServer.isSessionActive()) {
+                        startedServer.close();
+                        receiverServer = null;
+                        stopReceiveButton.setEnabled(false);
+                        statusText.setText("限时接收窗口已结束。再次接收需要重新开启可见性。");
+                    }
                 }
             }, grantedSeconds * 1000L);
         } catch (Exception e) {
