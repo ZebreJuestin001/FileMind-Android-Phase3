@@ -12,6 +12,7 @@ public final class CoreTests {
         testMetadataSanitization();
         testResumeSidecarRetainedForActivePartial();
         testExpiredPartialsArePruned();
+        testDigestHonorsCancellation();
         testStateMachineApprovalGate();
         testChunkCrcRejectsCorruption();
         testEndToEndTransferAndSha256();
@@ -21,7 +22,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 12/12 core tests");
+        System.out.println("PASS 13/13 core tests");
     }
 
     private static void testMetadataSanitization() {
@@ -62,6 +63,24 @@ public final class CoreTests {
         new IncomingTransferSession(staging, 0);
         check(!part.exists() && !sidecar.exists(), "expired partial and matching sidecar pruned");
         check(!orphan.exists(), "expired orphan sidecar pruned");
+    }
+
+
+    private static void testDigestHonorsCancellation() throws Exception {
+        CancellationToken token = new CancellationToken();
+        byte[] payload = new byte[256 * 1024];
+        InputStream source = new FilterInputStream(new ByteArrayInputStream(payload)) {
+            private boolean cancelled;
+            @Override public int read(byte[] b, int off, int len) throws IOException {
+                int n = super.read(b, off, len);
+                if (n > 0 && !cancelled) { cancelled = true; token.cancel(); }
+                return n;
+            }
+        };
+        boolean stopped = false;
+        try { TransferDigest.sha256(source, token); }
+        catch (CancellationToken.TransferCancelledException expected) { stopped = true; }
+        check(stopped, "SHA-256 hashing observes cancellation");
     }
 
     private static void testStateMachineApprovalGate() {
