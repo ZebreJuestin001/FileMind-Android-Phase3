@@ -13,6 +13,7 @@ public final class CoreTests {
         testResumeSidecarRetainedForActivePartial();
         testExpiredPartialsArePruned();
         testDigestHonorsCancellation();
+        testReceiverCancelAfterFinalAckDeletesPartial();
         testStateMachineApprovalGate();
         testChunkCrcRejectsCorruption();
         testEndToEndTransferAndSha256();
@@ -22,7 +23,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 13/13 core tests");
+        System.out.println("PASS 14/14 core tests");
     }
 
     private static void testMetadataSanitization() {
@@ -81,6 +82,44 @@ public final class CoreTests {
         try { TransferDigest.sha256(source, token); }
         catch (CancellationToken.TransferCancelledException expected) { stopped = true; }
         check(stopped, "SHA-256 hashing observes cancellation");
+    }
+
+
+    private static void testReceiverCancelAfterFinalAckDeletesPartial() throws Exception {
+        byte[] payload = new byte[8192]; new Random(101).nextBytes(payload);
+        TransferMetadata metadata = TransferMetadata.create("cancel-after-ack.bin",
+                "application/octet-stream", payload.length, sha256(payload));
+        PipedInputStream receiverIn = new PipedInputStream(32 * 1024);
+        PipedOutputStream senderOut = new PipedOutputStream(receiverIn);
+        PipedInputStream senderIn = new PipedInputStream(32 * 1024);
+        PipedOutputStream receiverOut = new PipedOutputStream(senderIn);
+        File staging = Files.createTempDirectory("filemind-cancel-after-ack").toFile();
+        CancellationToken token = new CancellationToken();
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                new IncomingTransferSession(staging, 0).receive(new DataInputStream(receiverIn),
+                        new DataOutputStream(receiverOut), (r, off, t) -> true,
+                        (f, n, m, t) -> { throw new AssertionError("cancelled transfer must not save"); },
+                        token, (done, total) -> { if (done == total && total > 0) token.cancel(); });
+            } catch (Throwable t) { receiverError[0] = t; }
+            finally { try { receiverOut.close(); } catch (IOException ignored) {} }
+        });
+        receiver.start();
+        boolean senderStopped = false;
+        try {
+            new OutgoingTransferSession().send(new ByteArrayInputStream(payload),
+                    new DataInputStream(senderIn), new DataOutputStream(senderOut),
+                    metadata, new CancellationToken(), null);
+        } catch (IOException expected) { senderStopped = true; }
+        receiver.join(5000);
+        check(!receiver.isAlive(), "receiver cancel path terminates");
+        check(senderStopped, "sender observes receiver cancellation");
+        check(receiverError[0] instanceof CancellationToken.TransferCancelledException,
+                "receiver reports explicit cancellation");
+        check(!new File(staging, metadata.transferId + ".part").exists()
+                        && !new File(staging, metadata.transferId + ".properties").exists(),
+                "receiver deletes partial and sidecar on cancel after final ACK");
     }
 
     private static void testStateMachineApprovalGate() {
