@@ -12,7 +12,7 @@ Pre-consent request fields are limited to transfer UUID, sanitized display name,
 
 - `BluetoothPermissionPolicy`: Android version-aware sender/receiver permissions.
 - `BluetoothDiscoveryController`: foreground Classic discovery.
-- `BluetoothVisibility`: explicit system discoverability intent, default 120 seconds, capped at 300.
+- `BluetoothVisibility`: explicit system discoverability intent, default 120 seconds, capped at 300. Expiry stops accepting new peers but allows an already accepted transfer to finish.
 - `BluetoothRfcomm`: secure RFCOMM sockets only.
 - `ReceiverConsentGate`: UI decision bridge; timeout rejects and dismisses the pending consent dialog; late UI taps cannot reverse an expired decision.
 - `OutgoingTransferClient` / `IncomingTransferServer`: socket lifecycle.
@@ -26,7 +26,7 @@ Pre-consent request fields are limited to transfer UUID, sanitized display name,
 - Receiver writes and `fsync`s each accepted chunk before ACK.
 - Receiver keeps acknowledged partial data after link loss; explicit user cancel deletes it. Active partial files retain their sidecar metadata even if the sidecar itself is older than seven days; only stale partials and orphaned stale sidecars are pruned.
 - Retry uses the same transfer UUID and requires a new receiver approval. Partial data is reused only if transfer UUID, name, size and SHA-256 match.
-- Final SHA-256 is recalculated on the receiver before saving to SAF. The SAF destination is then read back and hashed again before success is reported.
+- Final SHA-256 is recalculated on the receiver before saving to SAF. The SAF destination is then read back and hashed again before success is reported. Source hashing, receiver verification and SAF read-back hashing are cancellable.
 
 ## Android compatibility
 
