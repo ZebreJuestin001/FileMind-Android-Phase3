@@ -158,6 +158,7 @@ public final class IncomingTransferServer implements AutoCloseable {
         if (m.contains("SHA256") || m.contains("HASH") || m.contains("CRC")) return "CHECKSUM_FAILED";
         if (m.contains("STORAGE")) return "STORAGE_INSUFFICIENT";
         if (m.contains("PERMISSION")) return "PERMISSION_DENIED";
+        if (m.contains("INTERRUPT")) return "INTERRUPTED";
         if (m.contains("SAVE_FAILED") || m.contains("DESTINATION")) return "SAVE_FAILED";
         if (m.contains("SOURCE")) return "SOURCE_UNAVAILABLE";
         return "TRANSFER_INTERRUPTED_OR_FAILED";
