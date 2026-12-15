@@ -1,7 +1,7 @@
 {
-  "core_tests": {"passed": 23, "failed": 0, "status": "PASS"},
-  "android_gradle_build": {"status": "PASS", "workflow_run_id": "49648593053", "commit": "1c9bd87ecac3552c28453683c777b9be0c3165bf"},
-  "debug_apk": {"status": "BUILT", "sha256": "84c49f1444635051194e659576d87ed3361d875cde52dd186f6b6d0b131a3bd4"},
+  "core_tests": {"passed": 24, "failed": 0, "status": "PASS"},
+  "android_gradle_build": {"status": "PASS", "workflow_run_id": "49649379437", "commit": "596ec6e8966409b51bf3a408076b29b9ae234d35"},
+  "debug_apk": {"status": "BUILT", "sha256": "8aa16aa2906066bd319b54352cafa249762673f86fd263628572e4283ef1957d"},
   "physical_bluetooth": {"status": "NOT_TESTED", "note": "Requires two physical Android devices."},
   "security_invariants": {
     "receiver_consent_before_source_open": "PASS",
