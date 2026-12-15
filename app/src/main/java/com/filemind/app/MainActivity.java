@@ -608,9 +608,12 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         super.onStop();
         stopDiscovery();
-        if (sending && senderClient != null) {
+        if (sending) {
+            // A batch can be between files with no active socket. Mark the whole queue paused
+            // even in that gap so the next item never starts after the Activity leaves foreground.
             backgroundPause = true;
-            senderClient.pauseForBackground();
+            OutgoingTransferClient client = senderClient;
+            if (client != null) client.pauseForBackground();
         }
         if (receiverServer != null) {
             receiverServer.close(); receiverServer = null;
