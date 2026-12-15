@@ -6,3 +6,6 @@
 P1 hardening: expired consent dialogs are dismissed; active resume sidecars are retained; stale partials are pruned; SAF destination bytes are read back and SHA-256 verified; receiver staging uses app-private persistent files.
 
 P1 acceptance invariant: receiver approval must occur before opening the source stream, hashing the file, or sending any file bytes. The pre-consent request is limited to transfer ID, sanitized display name, MIME type, and size.
+
+
+V1.4 reliability: source stream length is verified against provider metadata before sending the digest; filename sanitization removes additional Unicode bidirectional controls; Bluetooth accept-loop captures the listening socket safely during visibility expiry and shutdown; regression suite expanded to 16 core tests.
