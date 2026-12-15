@@ -67,7 +67,7 @@ public final class OutgoingTransferSession {
         final String hash;
         try (InputStream digestSource = provider.open()) {
             if (digestSource == null) throw new IOException("SOURCE_UNAVAILABLE");
-            hash = TransferDigest.sha256(digestSource, cancellation);
+            hash = TransferDigest.sha256(digestSource, cancellation, request.sizeBytes);
         }
         TransferMetadata metadata = new TransferMetadata(request.transferId, request.fileName,
                 request.mimeType, request.sizeBytes, hash);
