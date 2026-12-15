@@ -25,12 +25,15 @@ public final class OutgoingTransferClient {
         cancellation.throwIfCancelled();
         BluetoothSocket socket = BluetoothRfcomm.createClientSocket(adapter, device);
         activeSocket = socket; // Expose it before connect() so the UI can cancel a stalled pairing attempt.
+        activeCancellation = cancellation;
         try {
+            cancellation.throwIfCancelled();
             BluetoothRfcomm.connect(socket);
+            cancellation.throwIfCancelled();
             try (BluetoothSocket closeable = socket;
                  DataInputStream in = new DataInputStream(socket.getInputStream());
                  DataOutputStream out = new DataOutputStream(socket.getOutputStream())) {
-                activeOutput = out; activeCancellation = cancellation;
+                activeOutput = out;
                 sessionActive = true;
                 try {
                     new OutgoingTransferSession().send(source.request(), source::openAgain,
@@ -62,13 +65,15 @@ public final class OutgoingTransferClient {
         cancellation.throwIfCancelled();
         BluetoothSocket socket = BluetoothRfcomm.createClientSocket(adapter, device);
         activeSocket = socket;
+        activeCancellation = cancellation;
         try {
+            cancellation.throwIfCancelled();
             BluetoothRfcomm.connect(socket);
+            cancellation.throwIfCancelled();
             try (BluetoothSocket closeable = socket;
                  DataInputStream in = new DataInputStream(socket.getInputStream());
                  DataOutputStream out = new DataOutputStream(socket.getOutputStream())) {
                 activeOutput = out;
-                activeCancellation = cancellation;
                 for (int i = 0; i < sources.size(); i++) {
                     cancellation.throwIfCancelled();
                     final int index = i;
