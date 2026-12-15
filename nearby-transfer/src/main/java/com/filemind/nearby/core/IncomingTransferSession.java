@@ -158,6 +158,7 @@ public final class IncomingTransferSession {
             return Outcome.CHECKSUM_FAILED;
         }
         checkCancellation(cancellation, part, sidecar);
+        checkWorkerInterrupted();
         try {
             destination.saveVerifiedFile(part, metadata.fileName, metadata.mimeType, cancellation);
             TransferProtocol.writeResult(out, true, "OK");
@@ -209,6 +210,12 @@ public final class IncomingTransferSession {
             out.getFD().sync();
         }
         if (!temp.renameTo(file)) { safeDelete(file); if (!temp.renameTo(file)) throw new IOException("SIDECAR_COMMIT_FAILED"); }
+    }
+
+    private static void checkWorkerInterrupted() throws java.io.InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new java.io.InterruptedIOException("TRANSFER_INTERRUPTED");
+        }
     }
 
     private static void checkCancellation(CancellationToken cancellation, File part, File sidecar) throws IOException {
