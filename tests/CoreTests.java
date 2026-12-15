@@ -9,6 +9,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class CoreTests {
     public static void main(String[] args) throws Exception {
+        testTransferBatchSummaryAndOrder();
+        testTransferBatchRejectsEmptyAndOversizedPlans();
+        testTransferBatchRejectsDuplicateIds();
         testMetadataSanitization();
         testResumeSidecarRetainedForActivePartial();
         testExpiredPartialsArePruned();
@@ -27,7 +30,48 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 18/18 core tests");
+        System.out.println("PASS 21/21 core tests");
+    }
+
+    private static void testTransferBatchSummaryAndOrder() {
+        TransferRequest first = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "first.txt", "text/plain", 120);
+        TransferRequest second = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "second.bin", "application/octet-stream", 880);
+        TransferBatch batch = new TransferBatch(Arrays.asList(first, second));
+        check(batch.size() == 2, "batch reports file count");
+        check(batch.totalBytes() == 1000, "batch reports aggregate byte count");
+        check(batch.get(0) == first && batch.get(1) == second, "batch preserves queue order");
+        boolean immutable = false;
+        try { batch.asList().add(first); } catch (UnsupportedOperationException expected) { immutable = true; }
+        check(immutable, "batch request list is immutable");
+    }
+
+    private static void testTransferBatchRejectsEmptyAndOversizedPlans() {
+        boolean emptyRejected = false;
+        try { new TransferBatch(java.util.Collections.emptyList()); }
+        catch (IllegalArgumentException expected) { emptyRejected = "BATCH_EMPTY".equals(expected.getMessage()); }
+        check(emptyRejected, "empty batch is rejected");
+
+        java.util.List<TransferRequest> tooMany = new java.util.ArrayList<>();
+        for (int i = 0; i <= TransferBatch.MAX_FILES; i++) {
+            tooMany.add(new TransferRequest(java.util.UUID.randomUUID().toString(),
+                    "file-" + i + ".bin", "application/octet-stream", i));
+        }
+        boolean oversizedRejected = false;
+        try { new TransferBatch(tooMany); }
+        catch (IllegalArgumentException expected) { oversizedRejected = "BATCH_TOO_MANY_FILES".equals(expected.getMessage()); }
+        check(oversizedRejected, "batch over 100 files is rejected");
+    }
+
+    private static void testTransferBatchRejectsDuplicateIds() {
+        String id = java.util.UUID.randomUUID().toString();
+        TransferRequest first = new TransferRequest(id, "first.txt", "text/plain", 1);
+        TransferRequest duplicate = new TransferRequest(id, "second.txt", "text/plain", 2);
+        boolean rejected = false;
+        try { new TransferBatch(Arrays.asList(first, duplicate)); }
+        catch (IllegalArgumentException expected) { rejected = "BATCH_DUPLICATE_TRANSFER_ID".equals(expected.getMessage()); }
+        check(rejected, "duplicate transfer IDs are rejected");
     }
 
     private static void testMetadataSanitization() {
