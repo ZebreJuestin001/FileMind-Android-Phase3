@@ -40,8 +40,10 @@ public final class TransferMetadata {
         StringBuilder safe = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            boolean bidiOverride = (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
-            safe.append(bidiOverride ? '_' : c);
+            boolean bidiControl = c == 0x061C || c == 0x200E || c == 0x200F
+                    || (c >= 0x202A && c <= 0x202E)
+                    || (c >= 0x2066 && c <= 0x206F);
+            safe.append(bidiControl ? '_' : c);
         }
         s = safe.toString();
         while (s.startsWith(".")) s = s.substring(1);
