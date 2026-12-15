@@ -292,19 +292,19 @@ public final class MainActivity extends Activity {
 
         StringBuilder message = new StringBuilder();
         message.append("目标设备：").append(displayName)
-                .append("\\n文件数量：").append(plan.size())
-                .append("\\n总大小：").append(formatBytes(plan.totalBytes()))
-                .append("\\n\\n");
+                .append("\n文件数量：").append(plan.size())
+                .append("\n总大小：").append(formatBytes(plan.totalBytes()))
+                .append("\n\n");
         int previewCount = Math.min(5, plan.size());
         for (int i = 0; i < previewCount; i++) {
             TransferRequest request = plan.get(i);
             message.append(i + 1).append(". ").append(request.fileName)
-                    .append(" · ").append(formatBytes(request.sizeBytes)).append("\\n");
+                    .append(" · ").append(formatBytes(request.sizeBytes)).append("\n");
         }
-        if (plan.size() > previewCount) message.append("以及另外 ").append(plan.size() - previewCount).append(" 个文件…\\n");
-        message.append("\\n每个文件会单独建立连接，并由接收方逐个确认。")
-                .append("\\n只有接收方同意后，才会读取对应文件内容。")
-                .append("\\n发送期间请保持本应用在前台。");
+        if (plan.size() > previewCount) message.append("以及另外 ").append(plan.size() - previewCount).append(" 个文件…\n");
+        message.append("\n每个文件会单独建立连接，并由接收方逐个确认。")
+                .append("\n只有接收方同意后，才会读取对应文件内容。")
+                .append("\n发送期间请保持本应用在前台。");
 
         new AlertDialog.Builder(this)
                 .setTitle(plan.size() == 1 ? "确认发送" : "确认批量发送")
@@ -398,7 +398,7 @@ public final class MainActivity extends Activity {
                 String state = paused ? "已暂停（页面离开前台）" : (cancelled ? "已停止" : "处理完成");
                 progressText.setText("批量发送" + state + "：成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
-                        + (error.isEmpty() ? "" : "\\n最后错误：" + error));
+                        + (error.isEmpty() ? "" : "\n最后错误：" + error));
                 showHistory();
             });
         });
