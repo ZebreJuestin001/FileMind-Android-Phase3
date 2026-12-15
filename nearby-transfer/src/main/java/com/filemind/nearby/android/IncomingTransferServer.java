@@ -136,7 +136,7 @@ public final class IncomingTransferServer implements AutoCloseable {
             // A single secure RFCOMM connection can carry several independent file requests.
             // This keeps a batch alive after the discoverability window expires, while every
             // file still passes through its own explicit consent gate and integrity checks.
-            while (!socket.isClosed() && !Thread.currentThread().isInterrupted()) {
+            while (!Thread.currentThread().isInterrupted()) {
                 final TransferRequest request;
                 try {
                     request = TransferProtocol.readRequest(in);
@@ -165,7 +165,7 @@ public final class IncomingTransferServer implements AutoCloseable {
                 }
             }
         } catch (IOException e) {
-            if (!socket.isClosed()) listener.onError(classify(e), e);
+            listener.onError(classify(e), e);
         } finally {
             activeTokens.remove(token);
             openSockets.remove(socket);
