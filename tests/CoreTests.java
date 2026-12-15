@@ -13,6 +13,8 @@ public final class CoreTests {
         testResumeSidecarRetainedForActivePartial();
         testExpiredPartialsArePruned();
         testDigestHonorsCancellation();
+        testDigestRejectsAdvertisedLengthMismatch();
+        testSenderRejectsSourceSizeMismatchBeforeHashFrame();
         testReceiverCancelAfterFinalAckDeletesPartial();
         testStateMachineApprovalGate();
         testChunkCrcRejectsCorruption();
@@ -23,7 +25,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 14/14 core tests");
+        System.out.println("PASS 16/16 core tests");
     }
 
     private static void testMetadataSanitization() {
@@ -32,6 +34,15 @@ public final class CoreTests {
         String spoof = "invoice" + ((char) 0x202E) + "gpj.exe";
         check(!TransferMetadata.sanitizeFileName(spoof).contains(String.valueOf((char) 0x202E)),
                 "Unicode bidi override removed from filename");
+        String controls = "name" + ((char) 0x061C) + ((char) 0x200E) + ((char) 0x200F)
+                + ((char) 0x2066) + ((char) 0x2069) + ".txt";
+        String safe = TransferMetadata.sanitizeFileName(controls);
+        check(!safe.contains(String.valueOf((char) 0x061C))
+                        && !safe.contains(String.valueOf((char) 0x200E))
+                        && !safe.contains(String.valueOf((char) 0x200F))
+                        && !safe.contains(String.valueOf((char) 0x2066))
+                        && !safe.contains(String.valueOf((char) 0x2069)),
+                "Unicode bidi marks and isolates removed from filename");
     }
 
 
@@ -84,6 +95,58 @@ public final class CoreTests {
         check(stopped, "SHA-256 hashing observes cancellation");
     }
 
+
+
+    private static void testDigestRejectsAdvertisedLengthMismatch() throws Exception {
+        byte[] payload = new byte[64];
+        boolean shortRejected = false;
+        try { TransferDigest.sha256(new ByteArrayInputStream(payload), null, payload.length + 1L); }
+        catch (IOException expected) { shortRejected = "SOURCE_SIZE_MISMATCH".equals(expected.getMessage()); }
+        check(shortRejected, "source shorter than advertised size rejected");
+        boolean longRejected = false;
+        try { TransferDigest.sha256(new ByteArrayInputStream(payload), null, payload.length - 1L); }
+        catch (IOException expected) { longRejected = "SOURCE_SIZE_MISMATCH".equals(expected.getMessage()); }
+        check(longRejected, "source longer than advertised size rejected");
+        check(TransferDigest.sha256(new ByteArrayInputStream(payload), null, payload.length).equals(sha256(payload)),
+                "exact source length accepted");
+    }
+
+    private static void testSenderRejectsSourceSizeMismatchBeforeHashFrame() throws Exception {
+        byte[] payload = new byte[257];
+        TransferRequest offer = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "size-mismatch.bin", "application/octet-stream", payload.length + 1L);
+        PipedInputStream receiverInput = new PipedInputStream(8192);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(8192);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        AtomicInteger hashFrames = new AtomicInteger();
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                DataInputStream in = new DataInputStream(receiverInput);
+                DataOutputStream out = new DataOutputStream(receiverOutput);
+                TransferRequest received = TransferProtocol.readRequest(in);
+                check(received.sizeBytes == payload.length + 1L, "advertised size received");
+                TransferProtocol.writeApproval(out, true, "");
+                TransferProtocol.readHash(in);
+                hashFrames.incrementAndGet();
+            } catch (Throwable t) { receiverError[0] = t; }
+        });
+        receiver.start();
+        boolean mismatchRejected = false;
+        try {
+            new OutgoingTransferSession().send(offer, () -> new ByteArrayInputStream(payload),
+                    new DataInputStream(senderInput), new DataOutputStream(senderOutput), new CancellationToken(), null);
+        } catch (IOException expected) {
+            mismatchRejected = "SOURCE_SIZE_MISMATCH".equals(expected.getMessage());
+        } finally {
+            senderOutput.close();
+        }
+        receiver.join(3000);
+        check(mismatchRejected, "sender rejects source size mismatch during digest");
+        check(hashFrames.get() == 0, "mismatched source digest is never sent");
+        check(receiverError[0] instanceof EOFException, "receiver sees clean end before hash frame");
+    }
 
     private static void testReceiverCancelAfterFinalAckDeletesPartial() throws Exception {
         byte[] payload = new byte[8192]; new Random(101).nextBytes(payload);
