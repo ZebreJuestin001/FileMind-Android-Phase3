@@ -21,7 +21,7 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 
 ## V1.5 lifecycle reliability updates
 
-- Foreground worker interruption is distinct from explicit user cancellation. SHA-256 and SAF destination work abort on thread interruption without clearing the interrupt flag.
+- Foreground worker interruption is distinct from explicit user cancellation. SHA-256 and SAF destination work check thread interruption at read/copy boundaries without clearing the interrupt flag.
 - Receiver interruption during final verification preserves the acknowledged `.part` file and resume sidecar. Explicit cancel still deletes them.
 - SAF temporary output is removed if a background interruption occurs during copy or read-back verification.
 - Core regression tests: 18.
