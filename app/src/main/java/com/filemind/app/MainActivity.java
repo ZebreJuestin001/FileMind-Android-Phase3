@@ -37,14 +37,19 @@ import com.filemind.nearby.android.TransferHistoryDb;
 import com.filemind.nearby.android.TransferPickerIntents;
 import com.filemind.nearby.android.UriTransferSource;
 import com.filemind.nearby.core.CancellationToken;
+import com.filemind.nearby.core.TransferBatch;
 import com.filemind.nearby.core.TransferRequest;
 
 import java.io.File;
 import java.text.DateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -63,15 +68,16 @@ public final class MainActivity extends Activity {
     private BluetoothAdapter adapter;
     private BluetoothDiscoveryController discovery;
     private IncomingTransferServer receiverServer;
-    private OutgoingTransferClient senderClient;
-    private CancellationToken senderToken;
-    private UriTransferSource selectedSource;
+    private volatile OutgoingTransferClient senderClient;
+    private volatile CancellationToken senderToken;
+    private final List<UriTransferSource> selectedSources = new ArrayList<>();
     private Uri receiveTree;
     private TransferRequest incomingRequest;
     private String incomingPeer = "Nearby device";
-    private boolean sending;
-    private boolean explicitSendCancel;
-    private boolean backgroundPause;
+    private volatile boolean sending;
+    private volatile boolean explicitSendCancel;
+    private volatile boolean backgroundPause;
+    private volatile boolean batchCancelRequested;
     private boolean receiverStarting;
 
     private LinearLayout content;
@@ -120,7 +126,7 @@ public final class MainActivity extends Activity {
         section("发送文件");
         selectedFileText = text("尚未选择文件。", 14, 0xFF667085, false);
         content.addView(selectedFileText, margin(0, 2, 0, 8));
-        addButton("① 选择本地文件", 0xFF315CDA, v -> chooseFile());
+        addButton("① 选择文件（支持多选，最多 100 个）", 0xFF315CDA, v -> chooseFile());
         addButton("② 搜索附近设备", 0xFF315CDA, v -> startDiscovery());
         devicesHeading = text("附近设备", 13, 0xFF667085, true);
         content.addView(devicesHeading, margin(0, 12, 0, 6));
@@ -218,7 +224,7 @@ public final class MainActivity extends Activity {
 
     private void chooseFile() {
         if (!ensurePermissions(BluetoothPermissionPolicy.senderPermissions(), REQ_SEND_PERMISSIONS)) return;
-        Intent intent = TransferPickerIntents.openOneFile();
+        Intent intent = TransferPickerIntents.openMultipleFiles();
         startActivityForResult(intent, REQ_FILE);
     }
 
@@ -227,7 +233,7 @@ public final class MainActivity extends Activity {
     }
 
     private void startDiscovery() {
-        if (selectedSource == null) { toast("请先选择要发送的文件"); return; }
+        if (selectedSources.isEmpty()) { toast("请先选择要发送的文件"); return; }
         if (!ensurePermissions(BluetoothPermissionPolicy.senderPermissions(), REQ_SEND_PERMISSIONS)) return;
         if (!ensureBluetoothEnabled()) return;
         stopDiscovery();
@@ -257,47 +263,142 @@ public final class MainActivity extends Activity {
         devicesHeading.setText("发现 " + foundDevices.size() + " 台设备（对方需开启限时接收）");
     }
 
+    private static final class BatchItem {
+        final UriTransferSource source;
+        final String resumeId;
+        BatchItem(UriTransferSource source, String resumeId) {
+            this.source = source; this.resumeId = resumeId;
+        }
+    }
+
     private void confirmSend(BluetoothDevice device, String displayName) {
-        TransferRequest req = selectedSource.request();
-        String resumeId = history.findInterruptedTransferId(req.fileName, req.sizeBytes, displayName);
-        String message = "目标设备：" + displayName + "\n文件：" + req.fileName + "\n大小：" + formatBytes(req.sizeBytes)
-                + (resumeId == null ? "" : "\n\n发现此前中断的传输，可以尝试断点续传。文件摘要会在对方同意后重新计算。")
-                + "\n\n发送请求后，只有接收方明确同意才会打开文件并传输。";
+        final TransferBatch plan;
+        final List<BatchItem> items = new ArrayList<>();
+        try {
+            List<TransferRequest> requests = new ArrayList<>();
+            Set<String> usedResumeIds = new HashSet<>();
+            for (UriTransferSource source : selectedSources) {
+                TransferRequest request = source.request();
+                requests.add(request);
+                String resumeId = history.findInterruptedTransferId(request.fileName, request.sizeBytes, displayName);
+                if (resumeId != null && !usedResumeIds.add(resumeId)) resumeId = null;
+                items.add(new BatchItem(source, resumeId));
+            }
+            plan = new TransferBatch(requests);
+        } catch (RuntimeException e) {
+            toast("批量文件列表无效：" + safeMessage(e));
+            return;
+        }
+
+        StringBuilder message = new StringBuilder();
+        message.append("目标设备：").append(displayName)
+                .append("\\n文件数量：").append(plan.size())
+                .append("\\n总大小：").append(formatBytes(plan.totalBytes()))
+                .append("\\n\\n");
+        int previewCount = Math.min(5, plan.size());
+        for (int i = 0; i < previewCount; i++) {
+            TransferRequest request = plan.get(i);
+            message.append(i + 1).append(". ").append(request.fileName)
+                    .append(" · ").append(formatBytes(request.sizeBytes)).append("\\n");
+        }
+        if (plan.size() > previewCount) message.append("以及另外 ").append(plan.size() - previewCount).append(" 个文件…\\n");
+        message.append("\\n每个文件会单独建立连接，并由接收方逐个确认。")
+                .append("\\n只有接收方同意后，才会读取对应文件内容。")
+                .append("\\n发送期间请保持本应用在前台。");
+
         new AlertDialog.Builder(this)
-                .setTitle(resumeId == null ? "确认发送" : "恢复上次传输？")
-                .setMessage(message)
+                .setTitle(plan.size() == 1 ? "确认发送" : "确认批量发送")
+                .setMessage(message.toString())
                 .setNegativeButton("取消", null)
-                .setPositiveButton(resumeId == null ? "发送请求" : "重试 / 续传", (d, w) -> sendTo(device, displayName, resumeId))
+                .setPositiveButton("开始发送", (d, w) -> sendBatchTo(device, displayName, items))
                 .show();
     }
 
-    private void sendTo(BluetoothDevice device, String peerName, String resumeId) {
+    private void sendBatchTo(BluetoothDevice device, String peerName, List<BatchItem> items) {
         stopDiscovery();
-        senderClient = new OutgoingTransferClient();
-        senderToken = new CancellationToken();
-        explicitSendCancel = false; backgroundPause = false; sending = true;
+        final List<BatchItem> queue = new ArrayList<>(items);
+        explicitSendCancel = false;
+        backgroundPause = false;
+        batchCancelRequested = false;
+        sending = true;
+        senderClient = null;
+        senderToken = null;
         cancelButton.setEnabled(true);
         progressBar.setProgress(0);
-        progressText.setText("正在连接并等待接收方确认…");
-        UriTransferSource source = resumeId == null ? selectedSource : selectedSource.withTransferId(resumeId);
-        TransferRequest request = source.request();
+        progressText.setText("准备发送 " + queue.size() + " 个文件…");
+
         io.execute(() -> {
-            String result = "COMPLETED";
-            try {
-                senderClient.send(adapter, device, source, senderToken,
-                        (done, total) -> main.post(() -> updateProgress(done, total)));
-            } catch (Exception e) {
-                result = explicitSendCancel ? "CANCELLED" : (backgroundPause ? "INTERRUPTED" : classify(e));
-                String finalResult = result;
-                main.post(() -> progressText.setText("发送结束：" + finalResult + " · " + safeMessage(e)));
+            int completed = 0;
+            int failed = 0;
+            int processed = 0;
+            String lastError = "";
+            for (int index = 0; index < queue.size(); index++) {
+                if (batchCancelRequested || backgroundPause) break;
+                BatchItem item = queue.get(index);
+                UriTransferSource source = item.resumeId == null
+                        ? item.source : item.source.withTransferId(item.resumeId);
+                TransferRequest request = source.request();
+                OutgoingTransferClient client = new OutgoingTransferClient();
+                CancellationToken token = new CancellationToken();
+                senderClient = client;
+                senderToken = token;
+                if (backgroundPause || batchCancelRequested) {
+                    if (backgroundPause) client.pauseForBackground(); else client.cancel();
+                    break;
+                }
+
+                final int displayIndex = index + 1;
+                main.post(() -> {
+                    progressBar.setProgress(0);
+                    progressText.setText("文件 " + displayIndex + "/" + queue.size()
+                            + " · 正在连接并等待接收方确认：" + request.fileName);
+                });
+
+                String result = "COMPLETED";
+                try {
+                    client.send(adapter, device, source, token, (done, total) ->
+                            main.post(() -> {
+                                updateProgress(done, total);
+                                if (queue.size() > 1) {
+                                    progressText.setText("文件 " + displayIndex + "/" + queue.size()
+                                            + " · " + progressText.getText());
+                                }
+                            }));
+                    completed++;
+                } catch (Exception e) {
+                    result = explicitSendCancel ? "CANCELLED"
+                            : (backgroundPause ? "INTERRUPTED" : classify(e));
+                    failed++;
+                    lastError = safeMessage(e);
+                    String failedResult = result;
+                    String errorText = lastError;
+                    main.post(() -> progressText.setText("文件 " + displayIndex + "/" + queue.size()
+                            + " 失败：" + failedResult + " · " + errorText));
+                }
+
+                history.add(request.transferId, "OUT", peerName, request.fileName,
+                        request.sizeBytes, null, result, null);
+                processed = index + 1;
+                senderClient = null;
+                senderToken = null;
+                if (batchCancelRequested || backgroundPause) break;
             }
-            history.add(request.transferId, "OUT", peerName, request.fileName, request.sizeBytes,
-                    null, result, null);
-            String finalResult = result;
+
+            final int successCount = completed;
+            final int failedCount = failed;
+            final int remaining = queue.size() - processed;
+            final boolean paused = backgroundPause;
+            final boolean cancelled = batchCancelRequested || explicitSendCancel;
+            final String error = lastError;
             main.post(() -> {
-                sending = false; cancelButton.setEnabled(false); senderClient = null; senderToken = null;
-                if ("COMPLETED".equals(finalResult)) progressText.setText("发送成功 · " + request.fileName);
-                else if ("REJECTED".equals(finalResult)) progressText.setText("接收方拒绝了请求。");
+                sending = false;
+                senderClient = null;
+                senderToken = null;
+                cancelButton.setEnabled(false);
+                String state = paused ? "已暂停（页面离开前台）" : (cancelled ? "已停止" : "处理完成");
+                progressText.setText("批量发送" + state + "：成功 " + successCount
+                        + "，失败 " + failedCount + "，未发送 " + remaining
+                        + (error.isEmpty() ? "" : "\\n最后错误：" + error));
                 showHistory();
             });
         });
@@ -408,10 +509,12 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelCurrentTransfer() {
-        if (sending && senderClient != null) {
+        if (sending) {
             explicitSendCancel = true;
-            senderClient.cancel();
-            progressText.setText("已请求取消发送…");
+            batchCancelRequested = true;
+            OutgoingTransferClient client = senderClient;
+            if (client != null) client.cancel();
+            progressText.setText("已请求停止批量发送…");
         } else if (receiverServer != null) {
             receiverServer.cancelActive();
             progressText.setText("已请求取消当前接收…");
@@ -452,19 +555,33 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            TransferPickerIntents.persistReadGrant(getContentResolver(), data);
-            Uri uri = data.getData();
+        if (requestCode == REQ_FILE && resultCode == RESULT_OK && data != null) {
+            List<Uri> uris = TransferPickerIntents.selectedUris(data);
+            if (uris.isEmpty()) { toast("没有选择文件"); return; }
+            if (uris.size() > TransferBatch.MAX_FILES) {
+                toast("一次最多选择 " + TransferBatch.MAX_FILES + " 个文件；本次选择了 " + uris.size() + " 个。");
+                return;
+            }
+            TransferPickerIntents.persistReadGrants(getContentResolver(), data);
             io.execute(() -> {
                 try {
-                    UriTransferSource source = UriTransferSource.prepare(this, uri);
-                    selectedSource = source;
+                    List<UriTransferSource> prepared = new ArrayList<>();
+                    List<TransferRequest> requests = new ArrayList<>();
+                    for (Uri uri : uris) {
+                        UriTransferSource source = UriTransferSource.prepare(this, uri);
+                        prepared.add(source);
+                        requests.add(source.request());
+                    }
+                    TransferBatch plan = new TransferBatch(requests);
                     main.post(() -> {
-                        TransferRequest r = source.request();
-                        selectedFileText.setText(r.fileName + " · " + formatBytes(r.sizeBytes));
-                        progressText.setText("文件已选择。点击搜索附近设备。");
+                        selectedSources.clear();
+                        selectedSources.addAll(prepared);
+                        selectedFileText.setText(plan.size() + " 个文件 · 总计 " + formatBytes(plan.totalBytes()));
+                        progressText.setText("文件列表已准备。点击搜索附近设备。");
                     });
-                } catch (Exception e) { main.post(() -> toast("无法读取文件元数据：" + safeMessage(e))); }
+                } catch (Exception e) {
+                    main.post(() -> toast("文件列表准备失败，未更新选择：" + safeMessage(e)));
+                }
             });
         } else if (requestCode == REQ_DIRECTORY && resultCode == RESULT_OK && data != null && data.getData() != null) {
             receiveTree = data.getData();
