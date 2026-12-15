@@ -13,7 +13,9 @@ public final class CoreTests {
         testResumeSidecarRetainedForActivePartial();
         testExpiredPartialsArePruned();
         testDigestHonorsCancellation();
+        testDigestHonorsThreadInterruption();
         testDigestRejectsAdvertisedLengthMismatch();
+        testReceiverPreservesPartialWhenWorkerInterruptedAfterFinalAck();
         testSenderRejectsSourceSizeMismatchBeforeHashFrame();
         testReceiverCancelAfterFinalAckDeletesPartial();
         testStateMachineApprovalGate();
@@ -25,7 +27,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 16/16 core tests");
+        System.out.println("PASS 18/18 core tests");
     }
 
     private static void testMetadataSanitization() {
@@ -96,6 +98,73 @@ public final class CoreTests {
     }
 
 
+
+    private static void testDigestHonorsThreadInterruption() throws Exception {
+        final boolean[] stopped = {false};
+        final boolean[] interruptPreserved = {false};
+        Thread.currentThread().interrupt();
+        try {
+            TransferDigest.sha256(new ByteArrayInputStream(new byte[32]), null);
+        } catch (InterruptedIOException expected) {
+            stopped[0] = "TRANSFER_INTERRUPTED".equals(expected.getMessage());
+        } finally {
+            interruptPreserved[0] = Thread.currentThread().isInterrupted();
+            Thread.interrupted(); // Keep the test runner thread clean for subsequent tests.
+        }
+        check(stopped[0], "digest aborts promptly when its worker is interrupted");
+        check(interruptPreserved[0], "digest does not clear the worker interrupt flag");
+    }
+
+    private static void testReceiverPreservesPartialWhenWorkerInterruptedAfterFinalAck() throws Exception {
+        byte[] payload = new byte[96 * 1024 + 13];
+        new Random(515).nextBytes(payload);
+        TransferMetadata metadata = TransferMetadata.create("background-pause.bin",
+                "application/octet-stream", payload.length, sha256(payload));
+        PipedInputStream receiverIn = new PipedInputStream(64 * 1024);
+        PipedOutputStream senderOut = new PipedOutputStream(receiverIn);
+        PipedInputStream senderIn = new PipedInputStream(64 * 1024);
+        PipedOutputStream receiverOut = new PipedOutputStream(senderIn);
+        File staging = Files.createTempDirectory("filemind-background-pause").toFile();
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                new IncomingTransferSession(staging, 0).receive(new DataInputStream(receiverIn),
+                        new DataOutputStream(receiverOut), (r, off, t) -> true,
+                        (f, n, m, t) -> { throw new AssertionError("interrupted receiver must not save"); },
+                        new CancellationToken(), (done, total) -> {
+                            if (done == total && total > 0) Thread.currentThread().interrupt();
+                        });
+            } catch (Throwable t) {
+                receiverError[0] = t;
+            } finally {
+                try { receiverOut.close(); } catch (IOException ignored) {}
+                try { receiverIn.close(); } catch (IOException ignored) {}
+            }
+        }, "filemind-test-background-pause");
+        receiver.start();
+
+        boolean senderStopped = false;
+        try {
+            new OutgoingTransferSession().send(new ByteArrayInputStream(payload),
+                    new DataInputStream(senderIn), new DataOutputStream(senderOut),
+                    metadata, new CancellationToken(), null);
+        } catch (IOException expected) {
+            senderStopped = true; // Receiver intentionally exits without final RESULT.
+        } finally {
+            senderOut.close();
+            senderIn.close();
+        }
+        receiver.join(5000);
+        check(!receiver.isAlive(), "interrupted receiver worker terminates");
+        check(senderStopped, "sender observes the foreground receiver leaving");
+        check(receiverError[0] instanceof InterruptedIOException,
+                "receiver reports a non-destructive worker interruption");
+        File part = new File(staging, metadata.transferId + ".part");
+        File sidecar = new File(staging, metadata.transferId + ".properties");
+        check(part.isFile() && part.length() == payload.length,
+                "fully acknowledged data remains staged after background interruption");
+        check(sidecar.isFile(), "resume metadata remains available after background interruption");
+    }
 
     private static void testDigestRejectsAdvertisedLengthMismatch() throws Exception {
         byte[] payload = new byte[64];
