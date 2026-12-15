@@ -31,8 +31,13 @@ public final class OutgoingTransferClient {
                  DataInputStream in = new DataInputStream(socket.getInputStream());
                  DataOutputStream out = new DataOutputStream(socket.getOutputStream())) {
                 activeOutput = out; activeCancellation = cancellation;
-                new OutgoingTransferSession().send(source.request(), source::openAgain,
-                        in, out, cancellation, progress);
+                sessionActive = true;
+                try {
+                    new OutgoingTransferSession().send(source.request(), source::openAgain,
+                            in, out, cancellation, progress);
+                } finally {
+                    sessionActive = false;
+                }
             }
         } finally {
             activeOutput = null; activeCancellation = null; activeSocket = null;
@@ -66,23 +71,24 @@ public final class OutgoingTransferClient {
                 activeCancellation = cancellation;
                 for (int i = 0; i < sources.size(); i++) {
                     cancellation.throwIfCancelled();
-                    UriTransferSource source = sources.get(i);
+                    final int index = i;
+                    UriTransferSource source = sources.get(index);
                     if (source == null) throw new IOException("BATCH_NULL_SOURCE");
-                    if (listener != null) listener.onFileStarted(i, sources.size(), source);
+                    if (listener != null) listener.onFileStarted(index, sources.size(), source);
                     sessionActive = true;
                     try {
                         new OutgoingTransferSession().send(source.request(), source::openAgain, in, out,
                                 cancellation, (done, total) -> {
-                                    if (listener != null) listener.onFileProgress(i, sources.size(), done, total);
+                                    if (listener != null) listener.onFileProgress(index, sources.size(), done, total);
                                 });
-                        if (listener != null) listener.onFileFinished(i, sources.size(), source, "COMPLETED", "");
+                        if (listener != null) listener.onFileFinished(index, sources.size(), source, "COMPLETED", "");
                     } catch (OutgoingTransferSession.TransferRejectedException e) {
-                        if (listener != null) listener.onFileFinished(i, sources.size(), source,
+                        if (listener != null) listener.onFileFinished(index, sources.size(), source,
                                 classifyRemoteRejection(e.getMessage()), e.getMessage());
                     } catch (IOException e) {
                         String message = e.getMessage() == null ? "" : e.getMessage();
                         if (message.startsWith("RECEIVER_VERIFY_OR_SAVE_FAILED:")) {
-                            if (listener != null) listener.onFileFinished(i, sources.size(), source,
+                            if (listener != null) listener.onFileFinished(index, sources.size(), source,
                                     classifyRemoteResult(message), message);
                         } else {
                             throw e;
