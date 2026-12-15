@@ -476,6 +476,18 @@ public final class MainActivity extends Activity {
             @Override public void onError(String code, Throwable error) {
                 main.post(() -> { progressText.setText("接收错误：" + code); toast(code); });
             }
+            @Override public void onSessionIdle() {
+                main.post(() -> {
+                    cancelButton.setEnabled(sending);
+                    IncomingTransferServer server = receiverServer;
+                    if (server != null && !server.isAccepting() && !server.isSessionActive()) {
+                        server.close();
+                        if (receiverServer == server) receiverServer = null;
+                        stopReceiveButton.setEnabled(false);
+                        statusText.setText("限时接收窗口已结束。再次接收需要重新开启可见性。");
+                    }
+                });
+            }
         };
         try {
             IncomingTransferServer startedServer = new IncomingTransferServer(adapter, new File(getFilesDir(), "nearby-incoming"),
