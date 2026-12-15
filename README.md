@@ -12,7 +12,7 @@
 - Source bytes and SHA-256 are not opened/calculated until the receiver explicitly accepts the offer. Before consent, only transfer ID, display filename, MIME type, and file size are sent. The app reads size/name/type from the document provider metadata; it refuses providers that cannot report size without reading file bytes.
 - Interrupted sends can be retried against the same visible peer and filename/size. The previous transfer ID is reused; the receiver revalidates the digest after fresh consent before reusing its partial file.
 - V1.4 rejects document providers whose actual stream length differs from the advertised size before sending the content hash or any file chunks. Bluetooth listener expiry/close now captures the active server socket safely to avoid a null-field race.
-- V1.5 treats foreground worker shutdown as a non-destructive interruption: long SHA-256 and SAF save/read-back work stops promptly, temporary destination documents are removed, and already-ACKed staging data plus resume metadata remain available for a newly approved retry.
+- V1.5 treats foreground worker shutdown as a non-destructive interruption: long SHA-256 and SAF save/read-back work checks worker interruption and aborts at the next available I/O boundary, temporary destination documents are removed, and already-ACKed staging data plus resume metadata remain available for a newly approved retry.
 - GitHub Actions builds a Debug APK and uploads it as a workflow artifact.
 
 ## P1 / P2 feature list
