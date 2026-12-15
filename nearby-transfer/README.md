@@ -41,4 +41,6 @@ Include `:nearby-transfer` in `settings.gradle` and `implementation project(':ne
 
 ## Tests
 
-Run `./tests/run-core-tests.sh` (23 core tests). Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.
+Run `./tests/run-core-tests.sh` (24 core tests). Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.
+
+V1.6.1: the sender cancellation token is active before RFCOMM connect and is checked again after connect, so cancellation/backgrounding during pairing cannot start a file transfer afterward.

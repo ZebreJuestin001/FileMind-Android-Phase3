@@ -12,6 +12,7 @@ public final class CoreTests {
         testTransferBatchSummaryAndOrder();
         testTransferBatchRejectsEmptyAndOversizedPlans();
         testTransferBatchRejectsDuplicateIds();
+        testSenderHonorsCancellationBeforeRequest();
         testMultipleFileSessionsShareConnection();
         testRejectedBatchItemDoesNotBlockNextSession();
         testMetadataSanitization();
@@ -32,7 +33,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 23/23 core tests");
+        System.out.println("PASS 24/24 core tests");
     }
 
     private static void testTransferBatchSummaryAndOrder() {
@@ -74,6 +75,29 @@ public final class CoreTests {
         try { new TransferBatch(Arrays.asList(first, duplicate)); }
         catch (IllegalArgumentException expected) { rejected = "BATCH_DUPLICATE_TRANSFER_ID".equals(expected.getMessage()); }
         check(rejected, "duplicate transfer IDs are rejected");
+    }
+
+    private static void testSenderHonorsCancellationBeforeRequest() throws Exception {
+        byte[] payload = "must not be opened".getBytes("UTF-8");
+        TransferRequest request = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "cancelled-before-connect.txt", "text/plain", payload.length);
+        CancellationToken token = new CancellationToken();
+        token.cancel();
+        AtomicInteger sourceOpens = new AtomicInteger();
+        ByteArrayOutputStream sent = new ByteArrayOutputStream();
+        boolean cancelled = false;
+        try {
+            new OutgoingTransferSession().send(request, () -> {
+                sourceOpens.incrementAndGet();
+                return new ByteArrayInputStream(payload);
+            }, new DataInputStream(new ByteArrayInputStream(new byte[0])),
+                    new DataOutputStream(sent), token, null);
+        } catch (CancellationToken.TransferCancelledException expected) {
+            cancelled = true;
+        }
+        check(cancelled, "pre-connect cancellation stops sender");
+        check(sent.size() == 0, "cancelled sender sends no request frame");
+        check(sourceOpens.get() == 0, "cancelled sender never opens source bytes");
     }
 
     private static void testMultipleFileSessionsShareConnection() throws Exception {
