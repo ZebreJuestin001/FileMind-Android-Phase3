@@ -12,3 +12,6 @@ V1.4 reliability: source stream length is verified against provider metadata bef
 
 
 V1.5 lifecycle reliability: worker interruption during backgrounding no longer proceeds into final file save; digest and SAF copy/read-back observe thread interruption; interrupted receiver work preserves acknowledged partial data and resume metadata; regression suite expanded to 18 core tests.
+
+
+V1.6 batch sending: multi-select up to 100 local documents; persistent read grants; immutable queue with aggregate size and duplicate-ID validation; sequential one-file-per-session delivery; per-file receiver approval; per-file failure isolation; cancel batch and pause queue on backgrounding. Core tests: 23.

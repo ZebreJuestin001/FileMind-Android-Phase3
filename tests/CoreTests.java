@@ -9,6 +9,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class CoreTests {
     public static void main(String[] args) throws Exception {
+        testTransferBatchSummaryAndOrder();
+        testTransferBatchRejectsEmptyAndOversizedPlans();
+        testTransferBatchRejectsDuplicateIds();
+        testMultipleFileSessionsShareConnection();
+        testRejectedBatchItemDoesNotBlockNextSession();
         testMetadataSanitization();
         testResumeSidecarRetainedForActivePartial();
         testExpiredPartialsArePruned();
@@ -27,7 +32,154 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 18/18 core tests");
+        System.out.println("PASS 23/23 core tests");
+    }
+
+    private static void testTransferBatchSummaryAndOrder() {
+        TransferRequest first = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "first.txt", "text/plain", 120);
+        TransferRequest second = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "second.bin", "application/octet-stream", 880);
+        TransferBatch batch = new TransferBatch(Arrays.asList(first, second));
+        check(batch.size() == 2, "batch reports file count");
+        check(batch.totalBytes() == 1000, "batch reports aggregate byte count");
+        check(batch.get(0) == first && batch.get(1) == second, "batch preserves queue order");
+        boolean immutable = false;
+        try { batch.asList().add(first); } catch (UnsupportedOperationException expected) { immutable = true; }
+        check(immutable, "batch request list is immutable");
+    }
+
+    private static void testTransferBatchRejectsEmptyAndOversizedPlans() {
+        boolean emptyRejected = false;
+        try { new TransferBatch(java.util.Collections.emptyList()); }
+        catch (IllegalArgumentException expected) { emptyRejected = "BATCH_EMPTY".equals(expected.getMessage()); }
+        check(emptyRejected, "empty batch is rejected");
+
+        java.util.List<TransferRequest> tooMany = new java.util.ArrayList<>();
+        for (int i = 0; i <= TransferBatch.MAX_FILES; i++) {
+            tooMany.add(new TransferRequest(java.util.UUID.randomUUID().toString(),
+                    "file-" + i + ".bin", "application/octet-stream", i));
+        }
+        boolean oversizedRejected = false;
+        try { new TransferBatch(tooMany); }
+        catch (IllegalArgumentException expected) { oversizedRejected = "BATCH_TOO_MANY_FILES".equals(expected.getMessage()); }
+        check(oversizedRejected, "batch over 100 files is rejected");
+    }
+
+    private static void testTransferBatchRejectsDuplicateIds() {
+        String id = java.util.UUID.randomUUID().toString();
+        TransferRequest first = new TransferRequest(id, "first.txt", "text/plain", 1);
+        TransferRequest duplicate = new TransferRequest(id, "second.txt", "text/plain", 2);
+        boolean rejected = false;
+        try { new TransferBatch(Arrays.asList(first, duplicate)); }
+        catch (IllegalArgumentException expected) { rejected = "BATCH_DUPLICATE_TRANSFER_ID".equals(expected.getMessage()); }
+        check(rejected, "duplicate transfer IDs are rejected");
+    }
+
+    private static void testMultipleFileSessionsShareConnection() throws Exception {
+        byte[] firstBytes = "first batch payload".getBytes("UTF-8");
+        byte[] secondBytes = "second batch payload".getBytes("UTF-8");
+        TransferMetadata first = TransferMetadata.create("first-batch.txt", "text/plain",
+                firstBytes.length, sha256(firstBytes));
+        TransferMetadata second = TransferMetadata.create("second-batch.txt", "text/plain",
+                secondBytes.length, sha256(secondBytes));
+        PipedInputStream receiverInput = new PipedInputStream(64 * 1024);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(64 * 1024);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        File root = Files.createTempDirectory("filemind-batch-same-socket").toFile();
+        AtomicInteger approvals = new AtomicInteger();
+        java.util.List<IncomingTransferSession.Outcome> outcomes =
+                java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                IncomingTransferSession session = new IncomingTransferSession(new File(root, "staging"), 0);
+                DataInputStream in = new DataInputStream(receiverInput);
+                DataOutputStream out = new DataOutputStream(receiverOutput);
+                for (int i = 0; i < 2; i++) {
+                    outcomes.add(session.receive(in, out, (request, offset, token) -> {
+                        approvals.incrementAndGet();
+                        return true;
+                    }, (staged, name, mime, token) ->
+                            Files.copy(staged.toPath(), new File(root, name).toPath()),
+                            new CancellationToken(), null));
+                }
+            } catch (Throwable t) { receiverError[0] = t; }
+        }, "filemind-batch-same-socket");
+        receiver.start();
+        DataInputStream in = new DataInputStream(senderInput);
+        DataOutputStream out = new DataOutputStream(senderOutput);
+        OutgoingTransferSession sender = new OutgoingTransferSession();
+        sender.send(new ByteArrayInputStream(firstBytes), in, out, first, new CancellationToken(), null);
+        sender.send(new ByteArrayInputStream(secondBytes), in, out, second, new CancellationToken(), null);
+        senderOutput.close();
+        receiver.join(5000);
+        check(!receiver.isAlive(), "two file sessions finish on one connection");
+        if (receiverError[0] != null) throw new AssertionError("batch receiver failed", receiverError[0]);
+        check(approvals.get() == 2, "each file session requires a separate approval");
+        check(outcomes.size() == 2 && outcomes.get(0) == IncomingTransferSession.Outcome.COMPLETED
+                && outcomes.get(1) == IncomingTransferSession.Outcome.COMPLETED,
+                "both sequential file sessions complete");
+        check(Arrays.equals(firstBytes, Files.readAllBytes(new File(root, "first-batch.txt").toPath())),
+                "first file saved exactly");
+        check(Arrays.equals(secondBytes, Files.readAllBytes(new File(root, "second-batch.txt").toPath())),
+                "second file saved exactly");
+    }
+
+    private static void testRejectedBatchItemDoesNotBlockNextSession() throws Exception {
+        byte[] firstBytes = "declined payload".getBytes("UTF-8");
+        byte[] secondBytes = "accepted payload".getBytes("UTF-8");
+        TransferMetadata first = TransferMetadata.create("declined.txt", "text/plain",
+                firstBytes.length, sha256(firstBytes));
+        TransferMetadata second = TransferMetadata.create("accepted.txt", "text/plain",
+                secondBytes.length, sha256(secondBytes));
+        PipedInputStream receiverInput = new PipedInputStream(64 * 1024);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(64 * 1024);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        File root = Files.createTempDirectory("filemind-batch-reject").toFile();
+        AtomicInteger approvals = new AtomicInteger();
+        java.util.List<IncomingTransferSession.Outcome> outcomes =
+                java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                IncomingTransferSession session = new IncomingTransferSession(new File(root, "staging"), 0);
+                DataInputStream in = new DataInputStream(receiverInput);
+                DataOutputStream out = new DataOutputStream(receiverOutput);
+                for (int i = 0; i < 2; i++) {
+                    outcomes.add(session.receive(in, out, (request, offset, token) ->
+                            approvals.incrementAndGet() > 1,
+                            (staged, name, mime, token) ->
+                                    Files.copy(staged.toPath(), new File(root, name).toPath()),
+                            new CancellationToken(), null));
+                }
+            } catch (Throwable t) { receiverError[0] = t; }
+        }, "filemind-batch-reject");
+        receiver.start();
+        DataInputStream in = new DataInputStream(senderInput);
+        DataOutputStream out = new DataOutputStream(senderOutput);
+        OutgoingTransferSession sender = new OutgoingTransferSession();
+        boolean firstRejected = false;
+        try {
+            sender.send(new ByteArrayInputStream(firstBytes), in, out, first, new CancellationToken(), null);
+        } catch (OutgoingTransferSession.TransferRejectedException expected) {
+            firstRejected = true;
+        }
+        sender.send(new ByteArrayInputStream(secondBytes), in, out, second, new CancellationToken(), null);
+        senderOutput.close();
+        receiver.join(5000);
+        check(firstRejected, "first batch item is rejected by receiver");
+        check(!receiver.isAlive(), "receiver remains available for next item after rejection");
+        if (receiverError[0] != null) throw new AssertionError("batch rejection receiver failed", receiverError[0]);
+        check(approvals.get() == 2, "receiver asks for consent again on next file");
+        check(outcomes.size() == 2 && outcomes.get(0) == IncomingTransferSession.Outcome.REJECTED
+                && outcomes.get(1) == IncomingTransferSession.Outcome.COMPLETED,
+                "rejected file does not block later file");
+        check(!new File(root, "declined.txt").exists(), "rejected file is never saved");
+        check(Arrays.equals(secondBytes, Files.readAllBytes(new File(root, "accepted.txt").toPath())),
+                "later approved file is saved exactly");
     }
 
     private static void testMetadataSanitization() {

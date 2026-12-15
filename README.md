@@ -1,4 +1,4 @@
-# FileMind — Android Phase 3 baseline + Nearby Transfer P1.5
+# FileMind — Android Phase 3 baseline + Nearby Transfer P1.6
 
 > This repository contains a clean Android Studio baseline with the Nearby Transfer Engine integrated as a reusable library. It does **not** claim to restore undocumented legacy Phase 1–3 features that were not available when the baseline was bootstrapped.
 
@@ -6,19 +6,20 @@
 
 - Native Android Java application shell (`app/`) with a simple foreground UI.
 - Nearby Bluetooth file transfer library (`nearby-transfer/`) using Bluetooth Classic + secure RFCOMM.
-- Device discovery, user-selected file, target confirmation, receiver consent dialog, progress, cancellation, retry/resume protocol, CRC32 chunk checks, SHA-256 final verification, SAF destination directory, and local SQLite history.
+- Device discovery, single/multi-file selection (up to 100 items), target confirmation, per-file receiver consent, sequential send queue, progress, cancellation, retry/resume protocol, CRC32 chunk checks, SHA-256 final verification, SAF destination directory, and local SQLite history.
 - Visibility is off by default. Receiver visibility is requested only after the user taps the receive action, using Android's system discoverability confirmation for 120 seconds (bounded by 300 seconds). Expiry stops new incoming connections but does not kill an already accepted transfer.
 - No silent background scan or transfer. Leaving the foreground closes sockets and preserves acknowledged partial data for a later, newly approved retry. The receiver can cancel an active transfer; long hashing and destination verification also observe cancellation.
 - Source bytes and SHA-256 are not opened/calculated until the receiver explicitly accepts the offer. Before consent, only transfer ID, display filename, MIME type, and file size are sent. The app reads size/name/type from the document provider metadata; it refuses providers that cannot report size without reading file bytes.
 - Interrupted sends can be retried against the same visible peer and filename/size. The previous transfer ID is reused; the receiver revalidates the digest after fresh consent before reusing its partial file.
 - V1.4 rejects document providers whose actual stream length differs from the advertised size before sending the content hash or any file chunks. Bluetooth listener expiry/close now captures the active server socket safely to avoid a null-field race.
 - V1.5 treats foreground worker shutdown as a non-destructive interruption: long SHA-256 and SAF save/read-back work checks worker interruption and aborts at the next available I/O boundary, temporary destination documents are removed, and already-ACKed staging data plus resume metadata remain available for a newly approved retry.
+- V1.6 adds an immutable batch plan with file-count/aggregate-size validation, duplicate transfer-ID rejection, persisted read grants for every selected URI, sequential per-file Bluetooth sessions, and whole-queue cancellation/background pause. Each file keeps the existing consent-before-open protocol.
 - GitHub Actions builds a Debug APK and uploads it as a workflow artifact.
 
 ## P1 / P2 feature list
 
 - **P1:** Bluetooth nearby transfer: device discovery, both-side intent, receiver's explicit approval, progress, retry/resume, integrity verification, transfer history, time-limited visibility, privacy-preserving rejection.
-- **P2:** LAN transfer, QR pairing, cross-device clipboard, batch folder transfer.
+- **P2:** LAN transfer, QR pairing, cross-device clipboard, batch file transfer and batch folder transfer.
 
 ## Android compatibility
 
@@ -42,7 +43,7 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Tests and evidence
 
-`tests/run-core-tests.sh` runs deterministic pure-Java protocol and resume-retention tests without Android hardware (18/18 expected after this change). GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
+`tests/run-core-tests.sh` runs deterministic pure-Java protocol and resume-retention tests without Android hardware (23/23 expected after this change). GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
 
 ## Security boundaries
 

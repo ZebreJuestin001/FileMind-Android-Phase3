@@ -6,7 +6,7 @@
 - compileSdk: 35
 - minSdk: 24
 - targetSdk: 35
-- App version: 1.5.0 (versionCode 4)
+- App version: 1.6.0 (versionCode 5)
 
 Run `gradle :app:assembleDebug`. The CI workflow runs the same command on GitHub-hosted Ubuntu with Android SDK Platform 35 and publishes `app-debug.apk` as the `filemind-debug-apk` artifact.
 
@@ -25,3 +25,11 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 - Receiver interruption during final verification preserves the acknowledged `.part` file and resume sidecar. Explicit cancel still deletes them.
 - SAF temporary output is removed if a background interruption occurs during copy or read-back verification.
 - Core regression tests: 18.
+
+## V1.6 batch transfer
+
+- System document picker supports multi-select; read grants are persisted for each selected URI.
+- Batch plan is immutable, preserves picker order, caps a batch at 100 files, totals file sizes and rejects duplicate transfer IDs.
+- Files are sent sequentially as independent per-file protocol sessions over one secure RFCOMM connection per batch; each file still requires a fresh receiver approval. Receiver approval remains per file; no file bytes are opened before that file is approved.
+- A failure on one file does not automatically discard the remaining queue. User cancellation stops the current transfer and the rest of the queue; leaving the foreground pauses the queue, including the gap between files.
+- Core regression tests: 23.

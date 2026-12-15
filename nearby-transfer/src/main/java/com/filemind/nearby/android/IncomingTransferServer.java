@@ -8,9 +8,12 @@ import android.os.Looper;
 
 import com.filemind.nearby.core.CancellationToken;
 import com.filemind.nearby.core.IncomingTransferSession;
+import com.filemind.nearby.core.TransferProtocol;
+import com.filemind.nearby.core.TransferRequest;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.util.Collections;
@@ -28,6 +31,8 @@ public final class IncomingTransferServer implements AutoCloseable {
         void onSessionFinished(String resultCode);
         void onProgress(long transferred, long total);
         void onError(String code, Throwable error);
+        /** Called after the peer closes its connection and the server releases the session slot. */
+        default void onSessionIdle() {}
     }
 
     private final BluetoothAdapter adapter;
@@ -118,7 +123,6 @@ public final class IncomingTransferServer implements AutoCloseable {
     }
 
     private void handle(BluetoothSocket socket) {
-        String result = "INTERRUPTED";
         CancellationToken token = new CancellationToken();
         try (BluetoothSocket closeable = socket;
              DataInputStream in = new DataInputStream(socket.getInputStream());
@@ -126,23 +130,47 @@ public final class IncomingTransferServer implements AutoCloseable {
             String peerLabel = "Nearby device";
             try { String n = socket.getRemoteDevice().getName(); if (n != null && !n.trim().isEmpty()) peerLabel = n; }
             catch (SecurityException ignored) {}
-            listener.onSessionStarted(peerLabel);
             IncomingTransferSession session = new IncomingTransferSession(stagingDirectory, 1024L * 1024L);
             activeTokens.add(token);
-            IncomingTransferSession.Outcome outcome = session.receive(in, out, consent, destination, token, listener::onProgress);
-            result = outcome.name();
-            activeTokens.remove(token);
+
+            // A single secure RFCOMM connection can carry several independent file requests.
+            // This keeps a batch alive after the discoverability window expires, while every
+            // file still passes through its own explicit consent gate and integrity checks.
+            while (!Thread.currentThread().isInterrupted()) {
+                final TransferRequest request;
+                try {
+                    request = TransferProtocol.readRequest(in);
+                } catch (EOFException peerClosed) {
+                    break; // Normal end of a completed batch, or a link loss at a frame boundary.
+                } catch (IOException malformedRequest) {
+                    listener.onError(classify(malformedRequest), malformedRequest);
+                    break;
+                }
+
+                listener.onSessionStarted(peerLabel);
+                try {
+                    IncomingTransferSession.Outcome outcome = session.receive(request, in, out,
+                            consent, destination, token, listener::onProgress);
+                    listener.onSessionFinished(outcome.name());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    listener.onError("SESSION_INTERRUPTED", e);
+                    listener.onSessionFinished("INTERRUPTED");
+                    break;
+                } catch (IOException e) {
+                    String result = classify(e);
+                    listener.onError(result, e);
+                    listener.onSessionFinished(result);
+                    break; // Only explicit protocol-level result frames are recoverable per file.
+                }
+            }
         } catch (IOException e) {
-            result = classify(e);
-            listener.onError(result, e);
-        } catch (InterruptedException e) {
-            result = "INTERRUPTED";
-            Thread.currentThread().interrupt(); listener.onError("SESSION_INTERRUPTED", e);
+            listener.onError(classify(e), e);
         } finally {
             activeTokens.remove(token);
             openSockets.remove(socket);
             sessionBusy.set(false);
-            listener.onSessionFinished(result);
+            listener.onSessionIdle();
         }
     }
 
@@ -153,6 +181,7 @@ public final class IncomingTransferServer implements AutoCloseable {
     }
 
     private static String classify(IOException e) {
+        if (e instanceof EOFException) return "INTERRUPTED";
         String m = e.getMessage() == null ? "" : e.getMessage();
         if (m.contains("REMOTE_CANCELLED") || m.contains("TRANSFER_CANCELLED")) return "CANCELLED";
         if (m.contains("SHA256") || m.contains("HASH") || m.contains("CRC")) return "CHECKSUM_FAILED";
