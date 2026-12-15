@@ -1,7 +1,7 @@
 # Build status
 
-- Pure Java protocol tests: PASS (18/18).
-- Android Gradle build: PASS (GitHub Actions run 49646998291, commit 880f10c97aa3e268ac84cc5db49d0b590c193d61).
+- Pure Java protocol tests: PASS (23/23).
+- Android Gradle build: PASS (GitHub Actions run 49648593053, commit 1c9bd87ecac3552c28453683c777b9be0c3165bf).
 - Debug APK: built at app/build/outputs/apk/debug/app-debug.apk.
-- APK SHA-256: 0a18b0eee0872d7553c2a1130bb5702c0f947e9dde7aba86afb67d22cece60e2.
+- APK SHA-256: 84c49f1444635051194e659576d87ed3361d875cde52dd186f6b6d0b131a3bd4.
 - Physical Bluetooth pairing/transfer: NOT TESTED; requires two Android devices.
