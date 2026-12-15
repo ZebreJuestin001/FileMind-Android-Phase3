@@ -84,8 +84,14 @@ public final class IncomingTransferServer implements AutoCloseable {
     private void acceptLoop() {
         while (running.get()) {
             BluetoothSocket socket = null;
+            // Capture the listener under the same monitor used by start/expire/close. The
+            // field may become null immediately after visibility expires; the local socket
+            // remains safe to call accept() on because expiry closes it to unblock the call.
+            BluetoothServerSocket listeningSocket;
+            synchronized (this) { listeningSocket = serverSocket; }
+            if (listeningSocket == null || !running.get()) break;
             try {
-                socket = serverSocket.accept();
+                socket = listeningSocket.accept();
                 if (socket == null) continue;
                 if (!running.get()) { socket.close(); break; }
                 if (!sessionBusy.compareAndSet(false, true)) {
