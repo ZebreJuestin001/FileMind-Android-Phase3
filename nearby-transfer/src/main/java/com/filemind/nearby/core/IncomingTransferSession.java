@@ -169,6 +169,11 @@ public final class IncomingTransferSession {
                 safeDelete(part); safeDelete(sidecar);
                 throw new CancellationToken.TransferCancelledException();
             }
+            // Lifecycle interruption is a pause, not a peer-visible save failure. Do not
+            // write a result frame to a socket that is being closed during foreground exit.
+            if (e instanceof java.io.InterruptedIOException || Thread.currentThread().isInterrupted()) {
+                throw e;
+            }
             TransferProtocol.writeResult(out, false, "SAVE_FAILED: " + safeMessage(e));
             throw e;
         }
