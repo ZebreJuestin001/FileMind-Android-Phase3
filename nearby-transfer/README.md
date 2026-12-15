@@ -19,7 +19,7 @@ Pre-consent request fields are limited to transfer UUID, sanitized display name,
 - `OutgoingTransferSession` / `IncomingTransferSession`: protocol, resume, chunk ACKs and final SHA-256.
 - `SafDirectoryWriter`: write verified file to a user-selected SAF tree.
 - `TransferHistoryDb`: minimal local history and interrupted transfer lookup.
-- App-level batch queue: multi-selects up to 100 documents and sends them sequentially as independent RFCOMM sessions. Receiver approval remains per file; a single failed file does not discard the rest of the queue.
+- App-level batch queue: multi-selects up to 100 documents and sends them sequentially as independent per-file protocol sessions over one secure RFCOMM connection per batch. Receiver approval remains per file; a single failed file does not discard the rest of the queue.
 
 ## Transfer protocol
 
@@ -41,4 +41,4 @@ Include `:nearby-transfer` in `settings.gradle` and `implementation project(':ne
 
 ## Tests
 
-Run `./tests/run-core-tests.sh` (21 core tests). Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.
+Run `./tests/run-core-tests.sh` (23 core tests). Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.
