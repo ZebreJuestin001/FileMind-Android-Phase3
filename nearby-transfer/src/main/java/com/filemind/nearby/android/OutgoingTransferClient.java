@@ -81,13 +81,16 @@ public final class OutgoingTransferClient {
                                 cancellation, (done, total) -> {
                                     if (listener != null) listener.onFileProgress(index, sources.size(), done, total);
                                 });
+                        sessionActive = false;
                         if (listener != null) listener.onFileFinished(index, sources.size(), source, "COMPLETED", "");
                     } catch (OutgoingTransferSession.TransferRejectedException e) {
+                        sessionActive = false;
                         if (listener != null) listener.onFileFinished(index, sources.size(), source,
                                 classifyRemoteRejection(e.getMessage()), e.getMessage());
                     } catch (IOException e) {
                         String message = e.getMessage() == null ? "" : e.getMessage();
                         if (message.startsWith("RECEIVER_VERIFY_OR_SAVE_FAILED:")) {
+                            sessionActive = false;
                             if (listener != null) listener.onFileFinished(index, sources.size(), source,
                                     classifyRemoteResult(message), message);
                         } else {
