@@ -26,7 +26,7 @@ Pre-consent request fields are limited to transfer UUID, sanitized display name,
 - Receiver writes and `fsync`s each accepted chunk before ACK.
 - Receiver keeps acknowledged partial data after link loss; explicit user cancel deletes it. Active partial files retain their sidecar metadata even if the sidecar itself is older than seven days; only stale partials and orphaned stale sidecars are pruned.
 - Retry uses the same transfer UUID and requires a new receiver approval. Partial data is reused only if transfer UUID, name, size and SHA-256 match.
-- Final SHA-256 is recalculated on the receiver before saving to SAF. The SAF destination is then read back and hashed again before success is reported. Source hashing, receiver verification and SAF read-back hashing are cancellable.
+- Final SHA-256 is recalculated on the receiver before saving to SAF. The SAF destination is then read back and hashed again before success is reported. Source hashing, receiver verification and SAF read-back hashing are cancellable. Worker-thread interruption (for example, when the foreground Activity leaves the screen) is non-destructive: hashing checks interruption between reads, a partially created SAF destination is removed, and the receiver's acknowledged staging file plus sidecar remain available for a later newly approved retry.
 
 ## Android compatibility
 
@@ -40,4 +40,4 @@ Include `:nearby-transfer` in `settings.gradle` and `implementation project(':ne
 
 ## Tests
 
-Run `./tests/run-core-tests.sh` (16 core tests). Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.
+Run `./tests/run-core-tests.sh` (18 core tests). Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.

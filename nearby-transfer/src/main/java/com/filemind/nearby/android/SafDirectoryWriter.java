@@ -32,6 +32,7 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
         String safeName = TransferMetadata.sanitizeFileName(fileName);
         String unique = uniqueName(safeName);
         String expectedHash = TransferDigest.sha256(stagedFile, cancellation);
+        checkWorkerInterrupted();
         long expectedLength = stagedFile.length();
         String treeId = DocumentsContract.getTreeDocumentId(treeUri);
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeId);
@@ -51,19 +52,23 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
                 if (out == null) throw new IOException("DESTINATION_STREAM_UNAVAILABLE");
                 byte[] buffer = new byte[64 * 1024]; int n;
                 while ((n = in.read(buffer)) != -1) {
+                    checkWorkerInterrupted();
                     cancellation.throwIfCancelled();
                     if (n > 0) { out.write(buffer, 0, n); copied += n; }
                 }
+                checkWorkerInterrupted();
                 out.flush();
             }
             if (copied != expectedLength) throw new IOException("DESTINATION_LENGTH_MISMATCH");
             // Verify what the SAF provider actually stored, not merely what was passed to write().
+            checkWorkerInterrupted();
             cancellation.throwIfCancelled();
             try (InputStream verify = resolver.openInputStream(created)) {
                 if (verify == null || !expectedHash.equals(TransferDigest.sha256(verify, cancellation))) {
                     throw new IOException("DESTINATION_READBACK_SHA256_MISMATCH");
                 }
             }
+            checkWorkerInterrupted();
             cancellation.throwIfCancelled();
             success = true;
         } catch (SecurityException e) {
@@ -72,6 +77,12 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
             if (!success) {
                 try { DocumentsContract.deleteDocument(resolver, created); } catch (Exception ignored) {}
             }
+        }
+    }
+
+    private static void checkWorkerInterrupted() throws java.io.InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new java.io.InterruptedIOException("TRANSFER_INTERRUPTED");
         }
     }
 
