@@ -15,3 +15,6 @@ V1.5 lifecycle reliability: worker interruption during backgrounding no longer p
 
 
 V1.6 batch sending: multi-select up to 100 local documents; persistent read grants; immutable queue with aggregate size and duplicate-ID validation; sequential one-file-per-session delivery; per-file receiver approval; per-file failure isolation; cancel batch and pause queue on backgrounding. Core tests: 23.
+
+
+V1.6.1 hardening: cancellation token is signalled immediately from UI and is attached to the client before Bluetooth connect; backgrounding/cancel before worker start cannot allow the queued transfer to start later. Core tests: 24.
