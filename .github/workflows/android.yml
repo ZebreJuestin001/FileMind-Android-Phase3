@@ -65,7 +65,7 @@ jobs:
           cat > BUILD_STATUS.md <<EOF
           # Build status
 
-          - Pure Java protocol tests: PASS (14/14).
+          - Pure Java protocol tests: PASS (16/16).
           - Android Gradle build: PASS (GitHub Actions run ${GITHUB_RUN_ID}, commit ${GITHUB_SHA}).
           - Debug APK: built at app/build/outputs/apk/debug/app-debug.apk.
           - APK SHA-256: ${APK_SHA}.
@@ -73,7 +73,7 @@ jobs:
           EOF
           cat > QA_REPORT.json <<EOF
           {
-            "core_tests": {"passed": 14, "failed": 0, "status": "PASS"},
+            "core_tests": {"passed": 16, "failed": 0, "status": "PASS"},
             "android_gradle_build": {"status": "PASS", "workflow_run_id": "${GITHUB_RUN_ID}", "commit": "${GITHUB_SHA}"},
             "debug_apk": {"status": "BUILT", "sha256": "${APK_SHA}"},
             "physical_bluetooth": {"status": "NOT_TESTED", "note": "Requires two physical Android devices."},

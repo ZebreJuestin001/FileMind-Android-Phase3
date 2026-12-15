@@ -40,4 +40,4 @@ Include `:nearby-transfer` in `settings.gradle` and `implementation project(':ne
 
 ## Tests
 
-Run `./tests/run-core-tests.sh`. Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.
+Run `./tests/run-core-tests.sh` (16 core tests). Android Gradle build and APK artifact publication are performed by `.github/workflows/android.yml`. Physical radio tests still require two real Android devices.
