@@ -30,6 +30,6 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 
 - System document picker supports multi-select; read grants are persisted for each selected URI.
 - Batch plan is immutable, preserves picker order, caps a batch at 100 files, totals file sizes and rejects duplicate transfer IDs.
-- Files are sent sequentially as independent RFCOMM sessions. Receiver approval remains per file; no file bytes are opened before that file is approved.
+- Files are sent sequentially as independent per-file protocol sessions over one secure RFCOMM connection per batch; each file still requires a fresh receiver approval. Receiver approval remains per file; no file bytes are opened before that file is approved.
 - A failure on one file does not automatically discard the remaining queue. User cancellation stops the current transfer and the rest of the queue; leaving the foreground pauses the queue, including the gap between files.
-- Core regression tests: 21.
+- Core regression tests: 23.
