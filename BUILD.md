@@ -6,7 +6,7 @@
 - compileSdk: 35
 - minSdk: 24
 - targetSdk: 35
-- App version: 1.6.0 (versionCode 5)
+- App version: 1.6.1 (versionCode 6)
 
 Run `gradle :app:assembleDebug`. The CI workflow runs the same command on GitHub-hosted Ubuntu with Android SDK Platform 35 and publishes `app-debug.apk` as the `filemind-debug-apk` artifact.
 
@@ -33,3 +33,10 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 - Files are sent sequentially as independent per-file protocol sessions over one secure RFCOMM connection per batch; each file still requires a fresh receiver approval. Receiver approval remains per file; no file bytes are opened before that file is approved.
 - A failure on one file does not automatically discard the remaining queue. User cancellation stops the current transfer and the rest of the queue; leaving the foreground pauses the queue, including the gap between files.
 - Core regression tests: 23.
+
+## V1.6.1 cancellation hardening
+
+- The batch cancellation token is cancelled immediately by the UI, including before the worker begins connecting.
+- The RFCOMM client publishes the cancellation token before `connect()` and checks it again after connection; cancelling a stalled pairing attempt closes the socket and prevents a later queue start.
+- Regression test proves a pre-cancelled sender emits no request frame and never opens the selected source.
+- Core regression tests: 24.
