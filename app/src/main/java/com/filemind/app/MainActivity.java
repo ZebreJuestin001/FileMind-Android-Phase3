@@ -530,6 +530,8 @@ public final class MainActivity extends Activity {
         if (sending) {
             explicitSendCancel = true;
             batchCancelRequested = true;
+            CancellationToken token = senderToken;
+            if (token != null) token.cancel();
             OutgoingTransferClient client = senderClient;
             if (client != null) client.cancel();
             progressText.setText("已请求停止批量发送…");
@@ -630,6 +632,8 @@ public final class MainActivity extends Activity {
             // A batch can be between files with no active socket. Mark the whole queue paused
             // even in that gap so the next item never starts after the Activity leaves foreground.
             backgroundPause = true;
+            CancellationToken token = senderToken;
+            if (token != null) token.cancel();
             OutgoingTransferClient client = senderClient;
             if (client != null) client.pauseForBackground();
         }
