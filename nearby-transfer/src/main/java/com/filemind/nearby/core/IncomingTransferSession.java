@@ -10,7 +10,7 @@ import java.util.Properties;
 
 /** Receiver-side session. No file-data frame is accepted until the consent callback returns true. */
 public final class IncomingTransferSession {
-    public enum Outcome { REJECTED, STORAGE_INSUFFICIENT, CHECKSUM_FAILED, COMPLETED }
+    public enum Outcome { REJECTED, STORAGE_INSUFFICIENT, CHECKSUM_FAILED, SAVE_FAILED, COMPLETED }
     public interface ConsentHandler {
         /** Must return only after a real user action; timeout/null must be treated as rejection. */
         boolean awaitExplicitConsent(TransferRequest request, long resumeOffset, CancellationToken cancellation) throws InterruptedException;
@@ -66,7 +66,15 @@ public final class IncomingTransferSession {
     public Outcome receive(DataInputStream in, DataOutputStream out, ConsentHandler consent,
                            DestinationWriter destination, CancellationToken cancellation,
                            ProgressListener progress) throws IOException, InterruptedException {
-        TransferRequest request = TransferProtocol.readRequest(in);
+        return receive(TransferProtocol.readRequest(in), in, out, consent, destination, cancellation, progress);
+    }
+
+    /** Processes one already-decoded request; callers may repeat this on the same RFCOMM streams. */
+    public Outcome receive(TransferRequest request, DataInputStream in, DataOutputStream out,
+                           ConsentHandler consent, DestinationWriter destination,
+                           CancellationToken cancellation, ProgressListener progress)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(request, "request");
         File part = new File(stagingDirectory, request.transferId + ".part");
         File sidecar = new File(stagingDirectory, request.transferId + ".properties");
         long candidateOffset = matchesRequest(sidecar, request) && part.isFile() && part.length() <= request.sizeBytes
@@ -175,7 +183,7 @@ public final class IncomingTransferSession {
                 throw e;
             }
             TransferProtocol.writeResult(out, false, "SAVE_FAILED: " + safeMessage(e));
-            throw e;
+            return Outcome.SAVE_FAILED;
         }
     }
 
