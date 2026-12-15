@@ -1,4 +1,4 @@
-# FileMind — Android Phase 3 baseline + Nearby Transfer P1.4
+# FileMind — Android Phase 3 baseline + Nearby Transfer P1.5
 
 > This repository contains a clean Android Studio baseline with the Nearby Transfer Engine integrated as a reusable library. It does **not** claim to restore undocumented legacy Phase 1–3 features that were not available when the baseline was bootstrapped.
 
@@ -12,6 +12,7 @@
 - Source bytes and SHA-256 are not opened/calculated until the receiver explicitly accepts the offer. Before consent, only transfer ID, display filename, MIME type, and file size are sent. The app reads size/name/type from the document provider metadata; it refuses providers that cannot report size without reading file bytes.
 - Interrupted sends can be retried against the same visible peer and filename/size. The previous transfer ID is reused; the receiver revalidates the digest after fresh consent before reusing its partial file.
 - V1.4 rejects document providers whose actual stream length differs from the advertised size before sending the content hash or any file chunks. Bluetooth listener expiry/close now captures the active server socket safely to avoid a null-field race.
+- V1.5 treats foreground worker shutdown as a non-destructive interruption: long SHA-256 and SAF save/read-back work stops promptly, temporary destination documents are removed, and already-ACKed staging data plus resume metadata remain available for a newly approved retry.
 - GitHub Actions builds a Debug APK and uploads it as a workflow artifact.
 
 ## P1 / P2 feature list
@@ -41,7 +42,7 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Tests and evidence
 
-`tests/run-core-tests.sh` runs deterministic pure-Java protocol and resume-retention tests without Android hardware (16/16 expected after this change). GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
+`tests/run-core-tests.sh` runs deterministic pure-Java protocol and resume-retention tests without Android hardware (18/18 expected after this change). GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
 
 ## Security boundaries
 
