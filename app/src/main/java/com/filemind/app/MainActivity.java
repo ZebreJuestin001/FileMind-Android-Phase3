@@ -316,80 +316,86 @@ public final class MainActivity extends Activity {
 
     private void sendBatchTo(BluetoothDevice device, String peerName, List<BatchItem> items) {
         stopDiscovery();
-        final List<BatchItem> queue = new ArrayList<>(items);
+        final List<UriTransferSource> queue = new ArrayList<>();
+        for (BatchItem item : items) {
+            queue.add(item.resumeId == null ? item.source : item.source.withTransferId(item.resumeId));
+        }
+        final OutgoingTransferClient client = new OutgoingTransferClient();
+        final CancellationToken token = new CancellationToken();
+        senderClient = client;
+        senderToken = token;
         explicitSendCancel = false;
         backgroundPause = false;
         batchCancelRequested = false;
         sending = true;
-        senderClient = null;
-        senderToken = null;
         cancelButton.setEnabled(true);
         progressBar.setProgress(0);
-        progressText.setText("准备发送 " + queue.size() + " 个文件…");
+        progressText.setText("准备通过一个蓝牙连接发送 " + queue.size() + " 个文件…");
 
         io.execute(() -> {
-            int completed = 0;
-            int failed = 0;
-            int processed = 0;
-            String lastError = "";
-            for (int index = 0; index < queue.size(); index++) {
-                if (batchCancelRequested || backgroundPause) break;
-                BatchItem item = queue.get(index);
-                UriTransferSource source = item.resumeId == null
-                        ? item.source : item.source.withTransferId(item.resumeId);
-                TransferRequest request = source.request();
-                OutgoingTransferClient client = new OutgoingTransferClient();
-                CancellationToken token = new CancellationToken();
-                senderClient = client;
-                senderToken = token;
-                if (backgroundPause || batchCancelRequested) {
-                    if (backgroundPause) client.pauseForBackground(); else client.cancel();
-                    break;
-                }
+            final int[] completed = {0};
+            final int[] failed = {0};
+            final int[] processed = {0};
+            final int[] currentIndex = {-1};
+            final String[] lastError = {""};
+            try {
+                client.sendBatch(adapter, device, queue, token, new OutgoingTransferClient.BatchListener() {
+                    @Override public void onFileStarted(int index, int count, UriTransferSource source) {
+                        currentIndex[0] = index;
+                        TransferRequest request = source.request();
+                        main.post(() -> {
+                            progressBar.setProgress(0);
+                            progressText.setText("文件 " + (index + 1) + "/" + count
+                                    + " · 等待接收方确认：" + request.fileName);
+                        });
+                    }
 
-                final int displayIndex = index + 1;
-                main.post(() -> {
-                    progressBar.setProgress(0);
-                    progressText.setText("文件 " + displayIndex + "/" + queue.size()
-                            + " · 正在连接并等待接收方确认：" + request.fileName);
+                    @Override public void onFileProgress(int index, int count, long done, long total) {
+                        main.post(() -> {
+                            updateProgress(done, total);
+                            if (count > 1) {
+                                progressText.setText("文件 " + (index + 1) + "/" + count
+                                        + " · " + progressText.getText());
+                            }
+                        });
+                    }
+
+                    @Override public void onFileFinished(int index, int count, UriTransferSource source,
+                                                         String resultCode, String message) {
+                        TransferRequest request = source.request();
+                        history.add(request.transferId, "OUT", peerName, request.fileName,
+                                request.sizeBytes, null, resultCode, null);
+                        if ("COMPLETED".equals(resultCode)) completed[0]++; else failed[0]++;
+                        processed[0] = index + 1;
+                        currentIndex[0] = -1;
+                        if (!"COMPLETED".equals(resultCode)) lastError[0] = message;
+                        String resultMessage = message;
+                        main.post(() -> progressText.setText("文件 " + (index + 1) + "/" + count
+                                + " · " + resultCode
+                                + (resultMessage == null || resultMessage.isEmpty() ? "" : " · " + resultMessage)));
+                    }
                 });
-
-                String result = "COMPLETED";
-                try {
-                    client.send(adapter, device, source, token, (done, total) ->
-                            main.post(() -> {
-                                updateProgress(done, total);
-                                if (queue.size() > 1) {
-                                    progressText.setText("文件 " + displayIndex + "/" + queue.size()
-                                            + " · " + progressText.getText());
-                                }
-                            }));
-                    completed++;
-                } catch (Exception e) {
-                    result = explicitSendCancel ? "CANCELLED"
-                            : (backgroundPause ? "INTERRUPTED" : classify(e));
-                    failed++;
-                    lastError = safeMessage(e);
-                    String failedResult = result;
-                    String errorText = lastError;
-                    main.post(() -> progressText.setText("文件 " + displayIndex + "/" + queue.size()
-                            + " 失败：" + failedResult + " · " + errorText));
+            } catch (Exception e) {
+                String result = explicitSendCancel ? "CANCELLED"
+                        : (backgroundPause ? "INTERRUPTED" : classify(e));
+                lastError[0] = safeMessage(e);
+                int failedIndex = currentIndex[0];
+                if (failedIndex >= 0 && failedIndex < queue.size()) {
+                    TransferRequest request = queue.get(failedIndex).request();
+                    history.add(request.transferId, "OUT", peerName, request.fileName,
+                            request.sizeBytes, null, result, null);
+                    failed[0]++;
+                    processed[0] = failedIndex + 1;
+                    currentIndex[0] = -1;
                 }
-
-                history.add(request.transferId, "OUT", peerName, request.fileName,
-                        request.sizeBytes, null, result, null);
-                processed = index + 1;
-                senderClient = null;
-                senderToken = null;
-                if (batchCancelRequested || backgroundPause) break;
             }
 
-            final int successCount = completed;
-            final int failedCount = failed;
-            final int remaining = queue.size() - processed;
+            final int successCount = completed[0];
+            final int failedCount = failed[0];
+            final int remaining = queue.size() - processed[0];
             final boolean paused = backgroundPause;
             final boolean cancelled = batchCancelRequested || explicitSendCancel;
-            final String error = lastError;
+            final String error = lastError[0];
             main.post(() -> {
                 sending = false;
                 senderClient = null;
@@ -398,7 +404,7 @@ public final class MainActivity extends Activity {
                 String state = paused ? "已暂停（页面离开前台）" : (cancelled ? "已停止" : "处理完成");
                 progressText.setText("批量发送" + state + "：成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
-                        + (error.isEmpty() ? "" : "\n最后错误：" + error));
+                        + (error.isEmpty() ? "" : "\\n最后错误：" + error));
                 showHistory();
             });
         });
