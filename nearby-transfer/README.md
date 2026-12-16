@@ -6,7 +6,7 @@ Reusable Android Java library for FileMind Bluetooth Classic file transfer.
 
 `UriTransferSource.prepare()` reads only SAF provider metadata (`DISPLAY_NAME`, `SIZE`, MIME type and, if needed, descriptor length). It does not open or read the file content. `OutgoingTransferSession.send(TransferRequest, SourceProvider, ...)` first sends the request and waits for the receiver's approval. Only after approval does it call `SourceProvider.open()` to compute SHA-256, negotiate resume, and open a second stream for transfer. A rejected/expired request never opens the source stream.
 
-Pre-consent request fields are limited to transfer UUID, sanitized display name, MIME type and size. No path, digest, or file bytes are transmitted before approval.
+A pre-consent file request contains only the transfer UUID, sanitized display name, MIME type, size, and (for folder transfers) a validated relative directory path. Empty-directory paths are sent in a separate bounded manifest that requires its own explicit receiver approval. No absolute source path, digest, or file bytes are sent in that manifest; file bytes and hashes remain behind each file's consent gate.
 
 ## Components
 
