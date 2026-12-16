@@ -244,7 +244,7 @@ public final class MainActivity extends Activity {
     private void showFolderManifest() {
         if (selectedFolderManifestLines.isEmpty()) { toast("当前没有文件夹清单"); return; }
         StringBuilder listing = new StringBuilder();
-        for (String line : selectedFolderManifestLines) listing.append(line).append("\\n");
+        for (String line : selectedFolderManifestLines) listing.append(line).append("\n");
         ScrollView scroll = new ScrollView(this);
         TextView body = text(listing.toString(), 13, 0xFF334155, false);
         body.setPadding(dp(16), dp(10), dp(16), dp(10));
@@ -480,7 +480,7 @@ public final class MainActivity extends Activity {
             if (decision.isResolved() || isFinishing() || isDestroyed()) { decision.reject(); return; }
             AlertDialog dialog = new AlertDialog.Builder(this)
                     .setTitle("收到文件请求")
-                    .setMessage("来自：" + incomingPeer + "\\n文件：" + request.fileName
+                    .setMessage("来自：" + incomingPeer + "\n文件：" + request.fileName
                             + (request.relativePath.isEmpty() ? "" : "\\n相对文件夹：" + request.relativePath)
                             + "\\n类型：" + request.mimeType
                             + "\\n大小：" + formatBytes(request.sizeBytes)
@@ -499,7 +499,7 @@ public final class MainActivity extends Activity {
             if (decision.isResolved() || isFinishing() || isDestroyed()) { decision.reject(); return; }
             StringBuilder listing = new StringBuilder();
             for (String pathValue : manifest.paths()) {
-                listing.append("📁 ").append(pathValue).append("\\n");
+                listing.append("📁 ").append(pathValue).append("\n");
             }
             ScrollView directoryScroll = new ScrollView(this);
             TextView directoryText = text(listing.toString(), 14, 0xFF334155, false);
