@@ -265,6 +265,159 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private void refreshResumeFolderTaskButton() {
+        if (resumeFolderTaskButton == null || history == null) return;
+        try {
+            int count = history.resumableFolderTasks().size();
+            resumeFolderTaskButton.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
+            resumeFolderTaskButton.setText(count == 1 ? "恢复未完成文件夹任务"
+                    : "恢复未完成文件夹任务（" + count + "）");
+        } catch (Exception e) {
+            resumeFolderTaskButton.setVisibility(View.GONE);
+        }
+    }
+
+    private void chooseFolderTaskToResume() {
+        List<TransferHistoryDb.FolderTaskSummary> tasks = history.resumableFolderTasks();
+        if (tasks.isEmpty()) {
+            refreshResumeFolderTaskButton();
+            toast("没有可恢复的文件夹任务");
+            return;
+        }
+        String[] labels = new String[tasks.size()];
+        for (int i = 0; i < tasks.size(); i++) {
+            TransferHistoryDb.FolderTaskSummary task = tasks.get(i);
+            labels[i] = task.peerLabel + " · " + task.status + " · "
+                    + task.totalFiles + " 个文件 · " + formatBytes(task.totalBytes);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择要恢复的文件夹任务")
+                .setItems(labels, (dialog, which) -> requestFolderTaskResume(tasks.get(which)))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void requestFolderTaskResume(TransferHistoryDb.FolderTaskSummary task) {
+        Uri tree;
+        try { tree = Uri.parse(task.sourceTreeUri); }
+        catch (RuntimeException e) { toast("保存的文件夹授权信息无效，请重新选择原文件夹"); return; }
+        if (!hasPersistedReadPermission(tree)) {
+            pendingResumeTaskId = task.taskId;
+            new AlertDialog.Builder(this)
+                    .setTitle("需要重新授权源文件夹")
+                    .setMessage("Android 当前没有该文件夹的持久读取授权。请重新选择之前使用的同一个文件夹；不会自动访问其他目录。")
+                    .setNegativeButton("取消", (d, w) -> pendingResumeTaskId = null)
+                    .setPositiveButton("重新选择文件夹", (d, w) -> chooseSourceFolder())
+                    .show();
+            return;
+        }
+        prepareFolderTaskResume(task.taskId, tree);
+    }
+
+    private boolean hasPersistedReadPermission(Uri tree) {
+        try {
+            for (android.content.UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
+                if (permission.isReadPermission() && tree.equals(permission.getUri())) return true;
+            }
+        } catch (SecurityException ignored) {}
+        return false;
+    }
+
+    private boolean sameFolderTree(Uri saved, Uri selected) {
+        try {
+            return saved != null && selected != null
+                    && saved.getAuthority() != null
+                    && saved.getAuthority().equals(selected.getAuthority())
+                    && DocumentsContract.isTreeUri(saved) && DocumentsContract.isTreeUri(selected)
+                    && DocumentsContract.getTreeDocumentId(saved).equals(
+                            DocumentsContract.getTreeDocumentId(selected));
+        } catch (RuntimeException e) { return false; }
+    }
+
+    private void prepareFolderTaskResume(String taskId, Uri tree) {
+        progressText.setText("正在核对文件夹任务与源文件清单…");
+        io.execute(() -> {
+            try {
+                TransferHistoryDb.FolderTaskSummary task = history.getFolderTask(taskId);
+                if (task == null || !FolderTransferTaskState.canResumeTask(task.status)) {
+                    throw new java.io.IOException("FOLDER_TASK_NOT_RESUMABLE");
+                }
+                Uri savedTree = Uri.parse(task.sourceTreeUri);
+                if (!sameFolderTree(savedTree, tree)) {
+                    throw new java.io.IOException("SELECTED_FOLDER_DOES_NOT_MATCH_SAVED_TASK");
+                }
+                SafFolderScanner.ScanResult scan = SafFolderScanner.scan(this, tree);
+                List<TransferHistoryDb.FolderTaskItem> savedItems = history.folderTaskItems(taskId);
+                if (savedItems.size() != scan.sources.size()) {
+                    throw new java.io.IOException("FOLDER_TASK_INVENTORY_CHANGED: file count differs");
+                }
+                if (task.totalDirectories != scan.directoryCount
+                        || task.emptyDirectoryCount != scan.emptyDirectoryManifest.size()) {
+                    throw new java.io.IOException("FOLDER_TASK_INVENTORY_CHANGED: directory structure differs");
+                }
+
+                List<UriTransferSource> pending = new ArrayList<>();
+                int safelySkipped = 0;
+                for (int i = 0; i < scan.sources.size(); i++) {
+                    UriTransferSource current = scan.sources.get(i);
+                    TransferRequest request = current.request();
+                    TransferHistoryDb.FolderTaskItem saved = savedItems.get(i);
+                    if (!saved.displayPath().equals(request.displayPath())
+                            || saved.sizeBytes != request.sizeBytes
+                            || !saved.mimeType.equals(request.mimeType)) {
+                        throw new java.io.IOException("FOLDER_TASK_INVENTORY_CHANGED: file metadata differs at " + request.displayPath());
+                    }
+                    if (FolderTransferTaskState.canSkipCompletedItem(saved.status,
+                            saved.lastModifiedMillis, current.lastModifiedMillis())) {
+                        safelySkipped++;
+                    } else {
+                        pending.add(current.withTransferId(saved.transferId));
+                    }
+                }
+
+                FolderDirectoryManifest directories = task.directoriesCompleted
+                        ? FolderDirectoryManifest.empty() : scan.emptyDirectoryManifest;
+                history.updateFolderTaskSourceUri(taskId, tree.toString());
+                if (pending.isEmpty() && directories.isEmpty()) {
+                    history.updateFolderTaskStatus(taskId, "COMPLETED");
+                    final int skipped = safelySkipped;
+                    main.post(() -> {
+                        activeFolderTaskId = null;
+                        selectedSources.clear();
+                        selectedFolderManifest = FolderDirectoryManifest.empty();
+                        selectedSourceTree = null;
+                        progressText.setText("文件夹任务已完成。安全跳过 " + skipped + " 个已完成文件。");
+                        refreshResumeFolderTaskButton();
+                    });
+                    return;
+                }
+
+                final int skipped = safelySkipped;
+                main.post(() -> {
+                    activeFolderTaskId = taskId;
+                    selectedSourceTree = tree;
+                    selectedFolderDirectoryCount = scan.directoryCount;
+                    selectedSources.clear();
+                    selectedSources.addAll(pending);
+                    selectedFolderManifest = directories;
+                    selectedFolderManifestLines = new ArrayList<>(scan.manifestLines);
+                    viewFolderManifestButton.setVisibility(View.VISIBLE);
+                    selectedFileText.setText("恢复任务 · 待发送 " + pending.size()
+                            + " 个文件 · 安全跳过 " + skipped + " 个 · 空目录待确认 "
+                            + directories.size() + " 个");
+                    progressText.setText("任务已恢复到发送队列。已完成且有可靠修改时间的文件将跳过；其余文件使用原传输 ID，接收端会在授权后校验断点数据。点击搜索附近设备。");
+                    refreshResumeFolderTaskButton();
+                });
+            } catch (Exception e) {
+                String message = safeMessage(e);
+                main.post(() -> {
+                    progressText.setText("恢复准备失败：" + message);
+                    toast("无法恢复该任务：" + message);
+                });
+            }
+        });
+    }
+
     private void chooseReceiveDirectory() {
         startActivityForResult(TransferPickerIntents.chooseReceiveDirectory(), REQ_DIRECTORY);
     }
