@@ -65,6 +65,6 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 - Empty directory subtrees are identified separately from directories containing files. Directory-only folder selections are valid; a truly empty selected root is reported as having no transferable content.
 - A bounded V3 control frame carries only empty relative directory paths (up to 500 paths / 32,768 total path characters). The receiver must explicitly approve this manifest before the SAF writer creates the directories beneath the user-selected destination root.
 - File requests continue to require separate per-file consent. No file names, sizes, hashes or content bytes are included in the directory manifest; hashes and file bytes remain behind the per-file approval gate.
-- Folder manifest creation is idempotent: already existing unambiguous directories are reused. Path traversal, absolute paths, duplicate case-insensitive paths, file/directory conflicts, and provider failures fail closed.
+- Folder manifest creation is idempotent: already existing unambiguous directories are reused. The receiver acknowledges the exact number of directory paths it resolved/created; the sender rejects a mismatched count. Path traversal, absolute paths, duplicate case-insensitive paths, file/directory conflicts, and provider failures fail closed.
 - V1 and V2 file request frames are unchanged. Empty-directory manifest transfers require V1.8.1 on the receiving device; V1.8.1 receivers continue to accept V1.8 file requests.
 - Core regression tests: 42.
