@@ -93,12 +93,9 @@ public final class SafFolderScanner {
         }
         if (rootId == null || rootId.trim().isEmpty()) throw new IOException("INVALID_FOLDER_TREE_ID");
 
-        String rootName = readDocumentName(resolver,
-                DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId));
-        if (rootName == null || rootName.trim().isEmpty()) rootName = "folder";
-
+        // Paths are relative to the selected tree root, not the root folder's display name.
         Deque<Directory> pending = new ArrayDeque<>();
-        pending.addLast(new Directory(rootId, rootName, 0));
+        pending.addLast(new Directory(rootId, "", 0));
         Set<String> visitedDirectories = new HashSet<>();
         Set<String> seenDocuments = new HashSet<>();
         Set<String> usedNames = new HashSet<>();
@@ -135,8 +132,9 @@ public final class SafFolderScanner {
                             throw new IOException("FOLDER_TOO_MANY_DIRECTORIES");
                         }
                         visitedDirectories.add(entry.documentId);
-                        pending.addLast(new Directory(entry.documentId,
-                                directory.relativePath + "/" + entry.name, childDepth));
+                        String childPath = directory.relativePath.isEmpty()
+                                ? entry.name : directory.relativePath + "/" + entry.name;
+                        pending.addLast(new Directory(entry.documentId, childPath, childDepth));
                     }
                     continue;
                 }
@@ -148,9 +146,8 @@ public final class SafFolderScanner {
                 Uri documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.documentId);
                 UriTransferSource source = UriTransferSource.prepare(context, documentUri,
                         entry.name, entry.mimeType, entry.sizeBytes);
-                String safeName = FolderTransferNames.allocate(
-                        directory.relativePath, entry.name, usedNames);
-                source = source.withFileName(safeName);
+                // Preserve the original leaf name and carry only its relative directory path.
+                source = source.withRelativePath(directory.relativePath);
                 sources.add(source);
                 requests.add(source.request());
             }
