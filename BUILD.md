@@ -40,4 +40,12 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 - The RFCOMM client publishes the cancellation token before `connect()` and checks it again after connection; cancelling a stalled pairing attempt closes the socket and prevents a later queue start.
 - Regression test proves a pre-cancelled sender emits no request frame and never opens the selected source.
 - Core regression tests: 24.
-\n## V1.7 recursive folder transfer\n\n- Source-folder selection uses the Android Storage Access Framework with a persisted read-only tree grant.\n- Recursive scan is metadata-only; no file stream or digest is opened during scanning.\n- Limits: 100 files, 16 directory levels, 500 directories and 5,000 document entries.\n- Relative paths are flattened into safe filenames; duplicate names are resolved case-insensitively. The receiving side still writes into the user-selected destination root; native folder recreation is not part of this increment.\n- Folder files use the existing one-RFCOMM-connection batch sender and remain subject to separate receiver approval.\n- Core regression tests: 27.\n
+
+## V1.7 recursive folder transfer
+
+- Source-folder selection uses the Android Storage Access Framework with a persisted read-only tree grant.
+- Recursive scan is metadata-only; no file stream or digest is opened during scanning.
+- Limits: 100 files, 16 directory levels, 500 directories and 5,000 document entries.
+- Relative paths are flattened into safe filenames; duplicate names are resolved case-insensitively. The receiving side still writes into the user-selected destination root; native folder recreation is not part of this increment.
+- Folder files use the existing one-RFCOMM-connection batch sender and remain subject to separate receiver approval.
+- Core regression tests: 27.
