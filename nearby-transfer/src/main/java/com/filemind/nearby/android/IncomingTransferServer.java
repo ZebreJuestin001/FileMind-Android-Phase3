@@ -172,8 +172,12 @@ public final class IncomingTransferServer implements AutoCloseable {
                             listener.onSessionFinished("DIRECTORIES_REJECTED");
                             continue;
                         }
-                        destination.createDirectories(manifest, token);
-                        TransferProtocol.writeFolderDirectoryManifestResult(out, true, "OK");
+                        int completedDirectories = destination.createDirectories(manifest, token);
+                        if (completedDirectories != manifest.size()) {
+                            throw new IOException("DIRECTORY_MANIFEST_COUNT_MISMATCH");
+                        }
+                        TransferProtocol.writeFolderDirectoryManifestResult(out, true,
+                                completedDirectories, "OK");
                         listener.onSessionFinished("DIRECTORIES_CREATED");
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
@@ -182,7 +186,7 @@ public final class IncomingTransferServer implements AutoCloseable {
                         break;
                     } catch (IOException e) {
                         try {
-                            TransferProtocol.writeFolderDirectoryManifestResult(out, false,
+                            TransferProtocol.writeFolderDirectoryManifestResult(out, false, 0,
                                     safeMessage(e));
                         } catch (IOException ignored) {}
                         listener.onError(classify(e), e);
