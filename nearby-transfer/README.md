@@ -53,7 +53,7 @@ V1.7 adds `SafFolderScanner` for bounded, metadata-only recursive SAF tree scans
 - The receiver decodes both V1 and V2. Folder-path sending requires V1.8 on the receiving device; ordinary V1 single-file and manually selected batch transfers remain compatible with V1.7 receivers.
 - SafDirectoryWriter creates or reuses relative directories only beneath the user's selected SAF tree. It rejects traversal, absolute paths, ambiguous directory matches and file/directory conflicts.
 - The resume sidecar binds the partial transfer to its relative directory path as well as the file ID, name, size, MIME type and digest.
-- Run ./tests/run-core-tests.sh (41 core tests).
+- Run ./tests/run-core-tests.sh (42 core tests).
 
 ## V1.8.1 empty-directory manifest
 
