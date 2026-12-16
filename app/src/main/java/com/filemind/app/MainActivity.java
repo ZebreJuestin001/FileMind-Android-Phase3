@@ -53,6 +53,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -473,7 +474,8 @@ public final class MainActivity extends Activity {
             for (UriTransferSource source : selectedSources) {
                 TransferRequest request = source.request();
                 requests.add(request);
-                String resumeId = history.findInterruptedTransferId(request.displayPath(), request.sizeBytes, displayName);
+                String resumeId = activeFolderTaskId == null
+                        ? history.findInterruptedTransferId(request.displayPath(), request.sizeBytes, displayName) : null;
                 if (resumeId != null && !usedResumeIds.add(resumeId)) resumeId = null;
                 items.add(new BatchItem(source, resumeId));
             }
@@ -518,13 +520,20 @@ public final class MainActivity extends Activity {
                 .setTitle(fileCount == 0 ? "确认创建空目录" : (fileCount == 1 ? "确认发送" : "确认批量发送"))
                 .setMessage(message.toString())
                 .setNegativeButton("取消", null)
-                .setPositiveButton("开始发送",
-                        (d, w) -> sendBatchTo(device, displayName, items, directoryManifest))
+                .setPositiveButton("开始发送", (d, w) -> {
+                    boolean folderTask = selectedSourceTree != null;
+                    boolean createTask = folderTask && activeFolderTaskId == null;
+                    String taskId = folderTask
+                            ? (createTask ? UUID.randomUUID().toString() : activeFolderTaskId) : null;
+                    sendBatchTo(device, displayName, items, directoryManifest, taskId, createTask,
+                            folderTask ? selectedSourceTree.toString() : null, selectedFolderDirectoryCount);
+                })
                 .show();
     }
 
     private void sendBatchTo(BluetoothDevice device, String peerName, List<BatchItem> items,
-                             FolderDirectoryManifest directoryManifest) {
+                             FolderDirectoryManifest directoryManifest, String folderTaskId,
+                             boolean createFolderTask, String sourceTreeUri, int totalDirectories) {
         stopDiscovery();
         final List<UriTransferSource> queue = new ArrayList<>();
         for (BatchItem item : items) {
