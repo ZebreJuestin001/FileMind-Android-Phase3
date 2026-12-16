@@ -1,4 +1,4 @@
-# Nearby Transfer Engine P1.8
+# Nearby Transfer Engine P1.8.1
 
 Reusable Android Java library for FileMind Bluetooth Classic file transfer.
 
@@ -53,4 +53,13 @@ V1.7 adds `SafFolderScanner` for bounded, metadata-only recursive SAF tree scans
 - The receiver decodes both V1 and V2. Folder-path sending requires V1.8 on the receiving device; ordinary V1 single-file and manually selected batch transfers remain compatible with V1.7 receivers.
 - SafDirectoryWriter creates or reuses relative directories only beneath the user's selected SAF tree. It rejects traversal, absolute paths, ambiguous directory matches and file/directory conflicts.
 - The resume sidecar binds the partial transfer to its relative directory path as well as the file ID, name, size, MIME type and digest.
-- Run ./tests/run-core-tests.sh (35 core tests).
+- Run ./tests/run-core-tests.sh (41 core tests).
+
+## V1.8.1 empty-directory manifest
+
+- SafFolderScanner builds a complete local inventory of file and directory entries without opening source streams. It identifies directory subtrees with no files, including nested empty folders.
+- Directory-only folder selections are supported. A selected root with no files and no child directories is rejected as empty.
+- The sender may send a V3 control frame containing only the bounded list of empty relative directory paths. It does not include file names, sizes, hashes or content bytes.
+- ReceiverConsentGate presents the directory list for a separate explicit approval. Only after approval does SafDirectoryWriter create/reuse directories beneath the user-selected SAF tree. File entries still require independent per-file approval before the source is opened.
+- The manifest is bounded to 500 paths and 32,768 aggregate path characters. Paths reject traversal/absolute forms and case-insensitive duplicates. Directory creation is idempotent, so a retry can safely reuse folders already created before a provider failure.
+- V1 and V2 file request frames remain unchanged. Empty-directory manifest sending requires a V1.8.1 receiver; a V1.8.1 receiver accepts V1.8 file requests.
