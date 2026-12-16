@@ -9,6 +9,7 @@ import android.provider.DocumentsContract;
 import com.filemind.nearby.core.FolderTransferNames;
 import com.filemind.nearby.core.TransferBatch;
 import com.filemind.nearby.core.TransferRequest;
+import com.filemind.nearby.core.TransferMetadata;
 
 import java.io.IOException;
 import java.util.ArrayDeque;
@@ -98,7 +99,6 @@ public final class SafFolderScanner {
         pending.addLast(new Directory(rootId, "", 0));
         Set<String> visitedDirectories = new HashSet<>();
         Set<String> seenDocuments = new HashSet<>();
-        Set<String> usedNames = new HashSet<>();
         visitedDirectories.add(rootId);
 
         List<UriTransferSource> sources = new ArrayList<>();
@@ -132,8 +132,9 @@ public final class SafFolderScanner {
                             throw new IOException("FOLDER_TOO_MANY_DIRECTORIES");
                         }
                         visitedDirectories.add(entry.documentId);
+                        String safeDirectoryName = TransferMetadata.sanitizeFileName(entry.name);
                         String childPath = directory.relativePath.isEmpty()
-                                ? entry.name : directory.relativePath + "/" + entry.name;
+                                ? safeDirectoryName : directory.relativePath + "/" + safeDirectoryName;
                         pending.addLast(new Directory(entry.documentId, childPath, childDepth));
                     }
                     continue;
