@@ -21,3 +21,6 @@ V1.6.1 hardening: cancellation token is signalled immediately from UI and is att
 \n\nV1.7 folder transfer: select one SAF folder, recursively enumerate metadata, cap at 100 files / 16 levels / 500 directories / 5,000 document entries, deduplicate provider document IDs, preserve relative path in flattened safe filenames, resolve case-insensitive filename collisions, and hand off to existing one-connection batch transfer with per-file consent. Core tests: 27.\n
 
 V1.8 folder restoration: protocol V2 relative-path metadata for folder entries; V1 frames retained for ordinary single files and manually selected batches; V1.8 receiver accepts both versions; SAF writer recreates nested directories inside the selected tree, rejects traversal and ambiguous/file conflicts, resolves per-folder filename collisions, and binds resume state to the relative path. Core tests: 35.
+
+
+V1.8.1: complete local file-and-directory inventory; directory-only folder selections; V3 bounded empty-directory manifest; explicit receiver approval before SAF directory creation; files continue to require independent approval; parent-first idempotent folder creation; manifest path/count/aggregate-length validation. Core tests: 41.
