@@ -465,12 +465,12 @@ public final class MainActivity extends Activity {
             if (decision.isResolved() || isFinishing() || isDestroyed()) { decision.reject(); return; }
             AlertDialog dialog = new AlertDialog.Builder(this)
                     .setTitle("收到文件请求")
-                    .setMessage("来自：" + incomingPeer + "\n文件：" + request.fileName
-                            + (request.relativePath.isEmpty() ? "" : "\n相对文件夹：" + request.relativePath)
-                            + "\n类型：" + request.mimeType
-                            + "\n大小：" + formatBytes(request.sizeBytes)
-                            + (resumeOffset > 0 ? "\n可续传：" + formatBytes(resumeOffset) : "")
-                            + "\n\n只有点击同意才会接收文件内容。")
+                    .setMessage("来自：" + incomingPeer + "\\n文件：" + request.fileName
+                            + (request.relativePath.isEmpty() ? "" : "\\n相对文件夹：" + request.relativePath)
+                            + "\\n类型：" + request.mimeType
+                            + "\\n大小：" + formatBytes(request.sizeBytes)
+                            + (resumeOffset > 0 ? "\\n可续传：" + formatBytes(resumeOffset) : "")
+                            + "\\n\\n只有点击同意才会接收文件内容。")
                     .setCancelable(false)
                     .setNegativeButton("拒绝", (d, w) -> decision.reject())
                     .setPositiveButton("同意接收", (d, w) -> decision.accept())
@@ -480,6 +480,25 @@ public final class MainActivity extends Activity {
                 if (dialog.isShowing()) dialog.dismiss();
             }));
             if (!decision.isResolved() && !isFinishing() && !isDestroyed()) dialog.show();
+        }), (manifest, decision) -> runOnUiThread(() -> {
+            if (decision.isResolved() || isFinishing() || isDestroyed()) { decision.reject(); return; }
+            StringBuilder listing = new StringBuilder();
+            for (String pathValue : manifest.paths()) {
+                listing.append("📁 ").append(pathValue).append("\\n");
+            }
+            ScrollView directoryScroll = new ScrollView(this);
+            TextView directoryText = text(listing.toString(), 14, 0xFF334155, false);
+            directoryText.setPadding(dp(18), dp(10), dp(18), dp(10));
+            directoryScroll.addView(directoryText);
+            new AlertDialog.Builder(this)
+                    .setTitle("收到空目录清单 · " + manifest.size() + " 个目录")
+                    .setMessage("发送方请求在你选择的接收目录下创建以下目录。不会写入文件内容；后续文件仍需逐个同意。")
+                    .setView(directoryScroll)
+                    .setCancelable(false)
+                    .setNegativeButton("拒绝", (d, w) -> decision.reject())
+                    .setPositiveButton("同意创建", (d, w) -> decision.accept())
+                    .setOnCancelListener(d -> decision.reject())
+                    .show();
         }));
         IncomingTransferServer.Listener listener = new IncomingTransferServer.Listener() {
             @Override public void onSessionStarted(String peerLabel) {
@@ -530,7 +549,7 @@ public final class MainActivity extends Activity {
         };
         try {
             IncomingTransferServer startedServer = new IncomingTransferServer(adapter, new File(getFilesDir(), "nearby-incoming"),
-                    gate, new SafDirectoryWriter(getContentResolver(), receiveTree), listener);
+                    gate, gate, new SafDirectoryWriter(getContentResolver(), receiveTree), listener);
             receiverServer = startedServer;
             startedServer.startForVisibility(grantedSeconds);
             receiverStarting = false;
