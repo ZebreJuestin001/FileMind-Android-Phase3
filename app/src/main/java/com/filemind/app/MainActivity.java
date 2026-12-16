@@ -39,6 +39,7 @@ import com.filemind.nearby.android.TransferPickerIntents;
 import com.filemind.nearby.android.UriTransferSource;
 import com.filemind.nearby.core.CancellationToken;
 import com.filemind.nearby.core.FolderDirectoryManifest;
+import com.filemind.nearby.core.FolderTransferTaskState;
 import com.filemind.nearby.core.TransferBatch;
 import com.filemind.nearby.core.TransferRequest;
 
@@ -52,6 +53,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -77,7 +79,12 @@ public final class MainActivity extends Activity {
     private FolderDirectoryManifest selectedFolderManifest = FolderDirectoryManifest.empty();
     private List<String> selectedFolderManifestLines = new ArrayList<>();
     private Button viewFolderManifestButton;
+    private Button resumeFolderTaskButton;
     private Uri receiveTree;
+    private Uri selectedSourceTree;
+    private String activeFolderTaskId;
+    private String pendingResumeTaskId;
+    private int selectedFolderDirectoryCount;
     private TransferRequest incomingRequest;
     private String incomingPeer = "Nearby device";
     private volatile boolean sending;
@@ -102,6 +109,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         adapter = BluetoothAdapter.getDefaultAdapter();
         history = new TransferHistoryDb(this);
+        history.recoverRunningFolderTasks();
         SharedPreferences prefs = getSharedPreferences("filemind", MODE_PRIVATE);
         String tree = prefs.getString("receive_tree", null);
         if (tree != null) receiveTree = Uri.parse(tree);
@@ -134,8 +142,10 @@ public final class MainActivity extends Activity {
         content.addView(selectedFileText, margin(0, 2, 0, 8));
         addButton("① 选择文件（支持多选，最多 100 个）", 0xFF315CDA, v -> chooseFile());
         addButton("选择文件夹（递归扫描，最多 100 个文件）", 0xFF315CDA, v -> chooseSourceFolder());
+        resumeFolderTaskButton = addButton("恢复未完成文件夹任务", 0xFF18794E, v -> chooseFolderTaskToResume());
         viewFolderManifestButton = addButton("查看完整文件夹清单", 0xFF475467, v -> showFolderManifest());
         viewFolderManifestButton.setVisibility(View.GONE);
+        refreshResumeFolderTaskButton();
         addButton("② 搜索附近设备", 0xFF315CDA, v -> startDiscovery());
         devicesHeading = text("附近设备", 13, 0xFF667085, true);
         content.addView(devicesHeading, margin(0, 12, 0, 6));
@@ -256,6 +266,161 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private void refreshResumeFolderTaskButton() {
+        if (resumeFolderTaskButton == null || history == null) return;
+        try {
+            int count = history.resumableFolderTasks().size();
+            resumeFolderTaskButton.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
+            resumeFolderTaskButton.setText(count == 1 ? "恢复未完成文件夹任务"
+                    : "恢复未完成文件夹任务（" + count + "）");
+        } catch (Exception e) {
+            resumeFolderTaskButton.setVisibility(View.GONE);
+        }
+    }
+
+    private void chooseFolderTaskToResume() {
+        List<TransferHistoryDb.FolderTaskSummary> tasks = history.resumableFolderTasks();
+        if (tasks.isEmpty()) {
+            refreshResumeFolderTaskButton();
+            toast("没有可恢复的文件夹任务");
+            return;
+        }
+        String[] labels = new String[tasks.size()];
+        for (int i = 0; i < tasks.size(); i++) {
+            TransferHistoryDb.FolderTaskSummary task = tasks.get(i);
+            labels[i] = task.peerLabel + " · " + task.status + " · "
+                    + task.totalFiles + " 个文件 · " + formatBytes(task.totalBytes);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择要恢复的文件夹任务")
+                .setItems(labels, (dialog, which) -> requestFolderTaskResume(tasks.get(which)))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void requestFolderTaskResume(TransferHistoryDb.FolderTaskSummary task) {
+        Uri tree;
+        try { tree = Uri.parse(task.sourceTreeUri); }
+        catch (RuntimeException e) { toast("保存的文件夹授权信息无效，请重新选择原文件夹"); return; }
+        if (!hasPersistedReadPermission(tree)) {
+            pendingResumeTaskId = task.taskId;
+            new AlertDialog.Builder(this)
+                    .setTitle("需要重新授权源文件夹")
+                    .setMessage("Android 当前没有该文件夹的持久读取授权。请重新选择之前使用的同一个文件夹；不会自动访问其他目录。")
+                    .setNegativeButton("取消", (d, w) -> pendingResumeTaskId = null)
+                    .setPositiveButton("重新选择文件夹", (d, w) -> chooseSourceFolder())
+                    .show();
+            return;
+        }
+        prepareFolderTaskResume(task.taskId, tree);
+    }
+
+    private boolean hasPersistedReadPermission(Uri tree) {
+        try {
+            for (android.content.UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
+                if (permission.isReadPermission() && tree.equals(permission.getUri())) return true;
+            }
+        } catch (SecurityException ignored) {}
+        return false;
+    }
+
+    private boolean sameFolderTree(Uri saved, Uri selected) {
+        try {
+            return saved != null && selected != null
+                    && saved.getAuthority() != null
+                    && saved.getAuthority().equals(selected.getAuthority())
+                    && DocumentsContract.isTreeUri(saved) && DocumentsContract.isTreeUri(selected)
+                    && DocumentsContract.getTreeDocumentId(saved).equals(
+                            DocumentsContract.getTreeDocumentId(selected));
+        } catch (RuntimeException e) { return false; }
+    }
+
+    private void prepareFolderTaskResume(String taskId, Uri tree) {
+        progressText.setText("正在核对文件夹任务与源文件清单…");
+        io.execute(() -> {
+            try {
+                TransferHistoryDb.FolderTaskSummary task = history.getFolderTask(taskId);
+                if (task == null || !FolderTransferTaskState.canResumeTask(task.status)) {
+                    throw new java.io.IOException("FOLDER_TASK_NOT_RESUMABLE");
+                }
+                Uri savedTree = Uri.parse(task.sourceTreeUri);
+                if (!sameFolderTree(savedTree, tree)) {
+                    throw new java.io.IOException("SELECTED_FOLDER_DOES_NOT_MATCH_SAVED_TASK");
+                }
+                SafFolderScanner.ScanResult scan = SafFolderScanner.scan(this, tree);
+                List<TransferHistoryDb.FolderTaskItem> savedItems = history.folderTaskItems(taskId);
+                if (savedItems.size() != scan.sources.size()) {
+                    throw new java.io.IOException("FOLDER_TASK_INVENTORY_CHANGED: file count differs");
+                }
+                List<String> savedDirectoryPaths = history.folderTaskDirectoryPaths(taskId);
+                if (task.totalDirectories != scan.directoryCount
+                        || task.emptyDirectoryCount != scan.emptyDirectoryManifest.size()
+                        || !savedDirectoryPaths.equals(scan.emptyDirectoryManifest.paths())) {
+                    throw new java.io.IOException("FOLDER_TASK_INVENTORY_CHANGED: directory structure differs");
+                }
+
+                List<UriTransferSource> pending = new ArrayList<>();
+                int safelySkipped = 0;
+                for (int i = 0; i < scan.sources.size(); i++) {
+                    UriTransferSource current = scan.sources.get(i);
+                    TransferRequest request = current.request();
+                    TransferHistoryDb.FolderTaskItem saved = savedItems.get(i);
+                    if (!saved.displayPath().equals(request.displayPath())
+                            || saved.sizeBytes != request.sizeBytes
+                            || !saved.mimeType.equals(request.mimeType)) {
+                        throw new java.io.IOException("FOLDER_TASK_INVENTORY_CHANGED: file metadata differs at " + request.displayPath());
+                    }
+                    if (FolderTransferTaskState.canSkipCompletedItem(saved.status,
+                            saved.lastModifiedMillis, current.lastModifiedMillis())) {
+                        safelySkipped++;
+                    } else {
+                        pending.add(current.withTransferId(saved.transferId));
+                    }
+                }
+
+                FolderDirectoryManifest directories = task.directoriesCompleted
+                        ? FolderDirectoryManifest.empty() : scan.emptyDirectoryManifest;
+                history.updateFolderTaskSourceUri(taskId, tree.toString());
+                if (pending.isEmpty() && directories.isEmpty()) {
+                    history.updateFolderTaskStatus(taskId, "COMPLETED");
+                    final int skipped = safelySkipped;
+                    main.post(() -> {
+                        activeFolderTaskId = null;
+                        selectedSources.clear();
+                        selectedFolderManifest = FolderDirectoryManifest.empty();
+                        selectedSourceTree = null;
+                        progressText.setText("文件夹任务已完成。安全跳过 " + skipped + " 个已完成文件。");
+                        refreshResumeFolderTaskButton();
+                    });
+                    return;
+                }
+
+                final int skipped = safelySkipped;
+                main.post(() -> {
+                    activeFolderTaskId = taskId;
+                    selectedSourceTree = tree;
+                    selectedFolderDirectoryCount = scan.directoryCount;
+                    selectedSources.clear();
+                    selectedSources.addAll(pending);
+                    selectedFolderManifest = directories;
+                    selectedFolderManifestLines = new ArrayList<>(scan.manifestLines);
+                    viewFolderManifestButton.setVisibility(View.VISIBLE);
+                    selectedFileText.setText("恢复任务 · 待发送 " + pending.size()
+                            + " 个文件 · 安全跳过 " + skipped + " 个 · 空目录待确认 "
+                            + directories.size() + " 个");
+                    progressText.setText("任务已恢复到发送队列。已完成且有可靠修改时间的文件将跳过；其余文件使用原传输 ID，接收端会在授权后校验断点数据。点击搜索附近设备。");
+                    refreshResumeFolderTaskButton();
+                });
+            } catch (Exception e) {
+                String message = safeMessage(e);
+                main.post(() -> {
+                    progressText.setText("恢复准备失败：" + message);
+                    toast("无法恢复该任务：" + message);
+                });
+            }
+        });
+    }
+
     private void chooseReceiveDirectory() {
         startActivityForResult(TransferPickerIntents.chooseReceiveDirectory(), REQ_DIRECTORY);
     }
@@ -311,7 +476,8 @@ public final class MainActivity extends Activity {
             for (UriTransferSource source : selectedSources) {
                 TransferRequest request = source.request();
                 requests.add(request);
-                String resumeId = history.findInterruptedTransferId(request.displayPath(), request.sizeBytes, displayName);
+                String resumeId = activeFolderTaskId == null
+                        ? history.findInterruptedTransferId(request.displayPath(), request.sizeBytes, displayName) : null;
                 if (resumeId != null && !usedResumeIds.add(resumeId)) resumeId = null;
                 items.add(new BatchItem(source, resumeId));
             }
@@ -356,13 +522,20 @@ public final class MainActivity extends Activity {
                 .setTitle(fileCount == 0 ? "确认创建空目录" : (fileCount == 1 ? "确认发送" : "确认批量发送"))
                 .setMessage(message.toString())
                 .setNegativeButton("取消", null)
-                .setPositiveButton("开始发送",
-                        (d, w) -> sendBatchTo(device, displayName, items, directoryManifest))
+                .setPositiveButton("开始发送", (d, w) -> {
+                    boolean folderTask = selectedSourceTree != null;
+                    boolean createTask = folderTask && activeFolderTaskId == null;
+                    String taskId = folderTask
+                            ? (createTask ? UUID.randomUUID().toString() : activeFolderTaskId) : null;
+                    sendBatchTo(device, displayName, items, directoryManifest, taskId, createTask,
+                            folderTask ? selectedSourceTree.toString() : null, selectedFolderDirectoryCount);
+                })
                 .show();
     }
 
     private void sendBatchTo(BluetoothDevice device, String peerName, List<BatchItem> items,
-                             FolderDirectoryManifest directoryManifest) {
+                             FolderDirectoryManifest directoryManifest, String folderTaskId,
+                             boolean createFolderTask, String sourceTreeUri, int totalDirectories) {
         stopDiscovery();
         final List<UriTransferSource> queue = new ArrayList<>();
         for (BatchItem item : items) {
@@ -388,15 +561,41 @@ public final class MainActivity extends Activity {
             final int[] currentIndex = {-1};
             final String[] lastError = {""};
             final int[] directoriesConfirmed = {0};
+            final long[] lastPersistedProgress = {0L};
+            boolean taskPersisted = folderTaskId == null || !createFolderTask;
             try {
-                client.sendBatch(adapter, device, queue, directoryManifest, token, new OutgoingTransferClient.BatchListener() {
-                    @Override public void onDirectoryManifestFinished(int requested, int completed,
-                                                                       String resultCode, String message) {
-                        if ("COMPLETED".equals(resultCode)) directoriesConfirmed[0] = completed;
+                if (folderTaskId != null) {
+                    if (createFolderTask) {
+                        history.createFolderTask(folderTaskId, peerName, sourceTreeUri, queue,
+                                directoryManifest, totalDirectories);
+                        taskPersisted = true;
                     }
+                    history.updateFolderTaskStatus(folderTaskId, "RUNNING");
+                    if (!createFolderTask) {
+                        TransferHistoryDb.FolderTaskSummary previous = history.getFolderTask(folderTaskId);
+                        if (previous != null && previous.directoriesCompleted) {
+                            directoriesConfirmed[0] = previous.emptyDirectoryCount;
+                        }
+                    }
+                }
+
+                client.sendBatch(adapter, device, queue, directoryManifest, token,
+                        new OutgoingTransferClient.BatchListener() {
+                    @Override public void onDirectoryManifestFinished(int requested, int done,
+                                                                       String resultCode, String message) {
+                        if ("COMPLETED".equals(resultCode)) {
+                            directoriesConfirmed[0] = done;
+                            if (folderTaskId != null) history.updateFolderDirectoriesCompleted(folderTaskId);
+                        }
+                    }
+
                     @Override public void onFileStarted(int index, int count, UriTransferSource source) {
                         currentIndex[0] = index;
+                        lastPersistedProgress[0] = 0L;
                         TransferRequest request = source.request();
+                        if (folderTaskId != null) {
+                            history.updateFolderItemStatus(folderTaskId, request.transferId, "RUNNING");
+                        }
                         main.post(() -> {
                             progressBar.setProgress(0);
                             progressText.setText("文件 " + (index + 1) + "/" + count
@@ -405,6 +604,16 @@ public final class MainActivity extends Activity {
                     }
 
                     @Override public void onFileProgress(int index, int count, long done, long total) {
+                        if (folderTaskId != null
+                                && (done == total || done - lastPersistedProgress[0] >= 1024L * 1024L)) {
+                            try {
+                                history.updateFolderItemProgress(folderTaskId,
+                                        queue.get(index).request().transferId, done);
+                                lastPersistedProgress[0] = done;
+                            } catch (RuntimeException ignored) {
+                                // Progress snapshots are advisory; receiver fsynced ACKs remain authoritative.
+                            }
+                        }
                         main.post(() -> {
                             updateProgress(done, total);
                             if (count > 1) {
@@ -419,6 +628,11 @@ public final class MainActivity extends Activity {
                         TransferRequest request = source.request();
                         history.add(request.transferId, "OUT", peerName, request.displayPath(),
                                 request.sizeBytes, null, resultCode, null);
+                        if (folderTaskId != null) {
+                            String itemStatus = "COMPLETED".equals(resultCode) ? "COMPLETED"
+                                    : ("REJECTED".equals(resultCode) ? "REJECTED" : "FAILED");
+                            history.updateFolderItemStatus(folderTaskId, request.transferId, itemStatus);
+                        }
                         if ("COMPLETED".equals(resultCode)) completed[0]++; else failed[0]++;
                         processed[0] = index + 1;
                         currentIndex[0] = -1;
@@ -438,10 +652,23 @@ public final class MainActivity extends Activity {
                     TransferRequest request = queue.get(failedIndex).request();
                     history.add(request.transferId, "OUT", peerName, request.displayPath(),
                             request.sizeBytes, null, result, null);
+                    if (folderTaskId != null && taskPersisted) {
+                        history.updateFolderItemStatus(folderTaskId, request.transferId,
+                                FolderTransferTaskState.itemStatusAfterInterruption(backgroundPause, explicitSendCancel));
+                    }
                     failed[0]++;
                     processed[0] = failedIndex + 1;
                     currentIndex[0] = -1;
                 }
+            }
+
+            String finalTaskStatus = null;
+            if (folderTaskId != null && taskPersisted) {
+                boolean allComplete = history.areFolderTaskItemsComplete(folderTaskId)
+                        && history.areFolderDirectoriesComplete(folderTaskId);
+                finalTaskStatus = FolderTransferTaskState.taskStatusAfterRun(
+                        allComplete, backgroundPause, explicitSendCancel);
+                history.updateFolderTaskStatus(folderTaskId, finalTaskStatus);
             }
 
             final int successCount = completed[0];
@@ -451,6 +678,7 @@ public final class MainActivity extends Activity {
             final boolean cancelled = batchCancelRequested || explicitSendCancel;
             final String error = lastError[0];
             final int confirmedDirectories = directoriesConfirmed[0];
+            final String savedTaskStatus = finalTaskStatus;
             main.post(() -> {
                 sending = false;
                 senderClient = null;
@@ -461,7 +689,17 @@ public final class MainActivity extends Activity {
                 progressText.setText("文件夹任务" + state + "：文件成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
                         + "，空目录已确认创建 " + confirmedDirectories
+                        + (savedTaskStatus == null ? "" : " · 任务状态 " + savedTaskStatus)
                         + (error.isEmpty() ? "" : "\n最后错误：" + error));
+                if (folderTaskId != null) {
+                    selectedSources.clear();
+                    selectedFolderManifest = FolderDirectoryManifest.empty();
+                    selectedSourceTree = null;
+                    selectedFolderDirectoryCount = 0;
+                    activeFolderTaskId = null;
+                    viewFolderManifestButton.setVisibility(View.GONE);
+                    refreshResumeFolderTaskButton();
+                }
                 showHistory();
             });
         });
@@ -655,6 +893,7 @@ public final class MainActivity extends Activity {
             }
         } catch (Exception e) { out.append("读取记录失败：").append(safeMessage(e)); }
         historyText.setText(out.length() == 0 ? "暂无记录。" : out.toString().trim());
+        refreshResumeFolderTaskButton();
     }
 
     private void stopDiscovery() {
@@ -664,6 +903,13 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_FILE && resultCode == RESULT_OK && data != null) {
+            selectedSources.clear();
+            selectedSourceTree = null;
+            activeFolderTaskId = null;
+            selectedFolderDirectoryCount = 0;
+            selectedFolderManifest = FolderDirectoryManifest.empty();
+            selectedFolderManifestLines.clear();
+            viewFolderManifestButton.setVisibility(View.GONE);
             List<Uri> uris = TransferPickerIntents.selectedUris(data);
             if (uris.isEmpty()) { toast("没有选择文件"); return; }
             if (uris.size() > TransferBatch.MAX_FILES) {
@@ -684,6 +930,9 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         selectedSources.clear();
                         selectedSources.addAll(prepared);
+                        selectedSourceTree = null;
+                        activeFolderTaskId = null;
+                        selectedFolderDirectoryCount = 0;
                         selectedFolderManifest = FolderDirectoryManifest.empty();
                         selectedFolderManifestLines.clear();
                         viewFolderManifestButton.setVisibility(View.GONE);
@@ -697,6 +946,20 @@ public final class MainActivity extends Activity {
         } else if (requestCode == REQ_FOLDER && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri tree = data.getData();
             TransferPickerIntents.persistReadGrant(getContentResolver(), data);
+            if (pendingResumeTaskId != null) {
+                String taskId = pendingResumeTaskId;
+                pendingResumeTaskId = null;
+                prepareFolderTaskResume(taskId, tree);
+                return;
+            }
+            selectedSourceTree = null;
+            activeFolderTaskId = null;
+            selectedFolderDirectoryCount = 0;
+            selectedSources.clear();
+            selectedFolderManifest = FolderDirectoryManifest.empty();
+            selectedFolderManifestLines.clear();
+            viewFolderManifestButton.setVisibility(View.GONE);
+            selectedFileText.setText("正在扫描新文件夹…");
             progressText.setText("正在递归扫描文件夹元数据…");
             io.execute(() -> {
                 try {
@@ -704,6 +967,9 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         selectedSources.clear();
                         selectedSources.addAll(result.sources);
+                        selectedSourceTree = tree;
+                        activeFolderTaskId = null;
+                        selectedFolderDirectoryCount = result.directoryCount;
                         selectedFolderManifest = result.emptyDirectoryManifest;
                         selectedFolderManifestLines = new ArrayList<>(result.manifestLines);
                         viewFolderManifestButton.setVisibility(View.VISIBLE);
@@ -720,6 +986,8 @@ public final class MainActivity extends Activity {
                     });
                 }
             });
+        } else if (requestCode == REQ_FOLDER) {
+            pendingResumeTaskId = null;
         } else if (requestCode == REQ_DIRECTORY && resultCode == RESULT_OK && data != null && data.getData() != null) {
             receiveTree = data.getData();
             TransferPickerIntents.persistReadGrant(getContentResolver(), data);

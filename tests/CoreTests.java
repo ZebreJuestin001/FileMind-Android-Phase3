@@ -20,6 +20,16 @@ public final class CoreTests {
         testRelativePathEnforcesDepthAndLengthLimits();
         testFolderDirectoryManifestNormalizesAndOrders();
         testFolderDirectoryManifestIdentifiesEmptySubtrees();
+        testFolderTaskResumableStatuses();
+        testFolderTaskItemResumeStatuses();
+        testFolderTaskSkipsOnlyUnchangedCompletedItems();
+        testFolderTaskChangedItemIsNotSkipped();
+        testFolderTaskWithoutTimestampIsNotSkipped();
+        testFolderTaskSuccessfulTerminalItems();
+        testFolderTaskRunOutcomePriority();
+        testFolderTaskInterruptionClassification();
+        testCompletedReceiptPreventsDuplicateSave();
+        testCompletedReceiptDoesNotHideChangedContent();
         testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths();
         testFolderDirectoryManifestEnforcesBounds();
         testFolderDirectoryManifestProtocolRoundTrip();
@@ -51,7 +61,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 42/42 core tests");
+        System.out.println("PASS 52/52 core tests");
     }
 
     private static void testTransferBatchSummaryAndOrder() {
@@ -190,6 +200,71 @@ public final class CoreTests {
                 "empty parent and nested empty directory are both retained");
         check(!manifest.paths().contains("Projects"),
                 "directory containing files is not treated as empty");
+    }
+
+    private static void testFolderTaskResumableStatuses() {
+        check(FolderTransferTaskState.canResumeTask("READY"), "ready folder task can resume");
+        check(FolderTransferTaskState.canResumeTask("PAUSED"), "paused folder task can resume");
+        check(FolderTransferTaskState.canResumeTask("PARTIAL"), "partial folder task can resume");
+        check(!FolderTransferTaskState.canResumeTask("COMPLETED"), "completed folder task is not resumable");
+        check(FolderTransferTaskState.canResumeTask("CANCELLED"), "user-stopped folder task can be resumed explicitly later");
+    }
+
+    private static void testFolderTaskItemResumeStatuses() {
+        check(FolderTransferTaskState.canResumeItem("PENDING"), "pending item remains in resume queue");
+        check(FolderTransferTaskState.canResumeItem("INTERRUPTED"), "interrupted item remains in resume queue");
+        check(FolderTransferTaskState.canResumeItem("FAILED"), "failed item can be retried by explicit resume");
+        check(FolderTransferTaskState.canResumeItem("REJECTED"), "rejected item can be retried after a new user action");
+        check(!FolderTransferTaskState.canResumeItem("COMPLETED"), "completed item is not automatically queued");
+        check(!FolderTransferTaskState.canResumeItem("SKIPPED"), "safely skipped item is not queued");
+    }
+
+    private static void testFolderTaskSkipsOnlyUnchangedCompletedItems() {
+        check(FolderTransferTaskState.canSkipCompletedItem("COMPLETED", 1700000000000L, 1700000000000L),
+                "completed item with unchanged provider timestamp can be skipped");
+    }
+
+    private static void testFolderTaskChangedItemIsNotSkipped() {
+        check(!FolderTransferTaskState.canSkipCompletedItem("COMPLETED", 1700000000000L, 1700000001000L),
+                "completed item with changed provider timestamp is revalidated");
+    }
+
+    private static void testFolderTaskWithoutTimestampIsNotSkipped() {
+        check(!FolderTransferTaskState.canSkipCompletedItem("COMPLETED", 0L, 0L),
+                "provider without modification time cannot silently skip completed content");
+        check(!FolderTransferTaskState.canSkipCompletedItem("COMPLETED", 1700000000000L, 0L),
+                "missing current modification time disables completed-item skipping");
+    }
+
+    private static void testFolderTaskSuccessfulTerminalItems() {
+        check(FolderTransferTaskState.isSuccessfulTerminalItem("COMPLETED"),
+                "completed file is a successful terminal item");
+        check(FolderTransferTaskState.isSuccessfulTerminalItem("SKIPPED"),
+                "safely skipped file is a successful terminal item");
+        check(!FolderTransferTaskState.isSuccessfulTerminalItem("REJECTED"),
+                "rejected file does not make a folder task complete");
+        check(!FolderTransferTaskState.isSuccessfulTerminalItem("INTERRUPTED"),
+                "interrupted file does not make a folder task complete");
+    }
+
+    private static void testFolderTaskRunOutcomePriority() {
+        check("COMPLETED".equals(FolderTransferTaskState.taskStatusAfterRun(true, true, true)),
+                "complete task remains completed even if lifecycle flags are set late");
+        check("PAUSED".equals(FolderTransferTaskState.taskStatusAfterRun(false, true, false)),
+                "background interruption persists task as paused");
+        check("CANCELLED".equals(FolderTransferTaskState.taskStatusAfterRun(false, false, true)),
+                "explicit user cancellation is distinct from pause");
+        check("PARTIAL".equals(FolderTransferTaskState.taskStatusAfterRun(false, false, false)),
+                "ordinary incomplete run persists as partial");
+    }
+
+    private static void testFolderTaskInterruptionClassification() {
+        check("INTERRUPTED".equals(FolderTransferTaskState.itemStatusAfterInterruption(true, false)),
+                "background lifecycle interruption preserves item for resume");
+        check("CANCELLED".equals(FolderTransferTaskState.itemStatusAfterInterruption(false, true)),
+                "explicit cancel is recorded separately");
+        check("FAILED".equals(FolderTransferTaskState.itemStatusAfterInterruption(false, false)),
+                "transport failure is recorded as failed");
     }
 
     private static void testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths() {
@@ -950,6 +1025,80 @@ public final class CoreTests {
         check(!secondReceiver.isAlive(), "resumed receiver ended");
         if (secondError[0] != null) throw new AssertionError("resume failed", secondError[0]);
         check(Arrays.equals(payload, Files.readAllBytes(saved.toPath())), "resumed file matches original");
+    }
+
+    private static void testCompletedReceiptPreventsDuplicateSave() throws Exception {
+        byte[] payload = new byte[48_123];
+        new Random(2026).nextBytes(payload);
+        String id = java.util.UUID.randomUUID().toString();
+        TransferRequest request = new TransferRequest(id, "receipt.bin",
+                "application/octet-stream", payload.length);
+        File root = Files.createTempDirectory("filemind-completed-receipt").toFile();
+        File staging = new File(root, "staging");
+        AtomicInteger saves = new AtomicInteger();
+
+        runReceiptTransferAttempt(staging, request, payload, saves);
+        check(saves.get() == 1, "first approved transfer saves the destination once");
+        check(new File(staging, id + ".done").isFile(), "successful transfer writes a compact completion receipt");
+
+        runReceiptTransferAttempt(staging, request, payload, saves);
+        check(saves.get() == 1, "retry after a lost final result does not save a duplicate destination");
+    }
+
+    private static void testCompletedReceiptDoesNotHideChangedContent() throws Exception {
+        byte[] first = new byte[12_345];
+        byte[] changed = new byte[12_345];
+        new Random(1).nextBytes(first);
+        new Random(2).nextBytes(changed);
+        String id = java.util.UUID.randomUUID().toString();
+        TransferRequest request = new TransferRequest(id, "changed.bin",
+                "application/octet-stream", first.length);
+        File root = Files.createTempDirectory("filemind-receipt-changed").toFile();
+        File staging = new File(root, "staging");
+        AtomicInteger saves = new AtomicInteger();
+
+        runReceiptTransferAttempt(staging, request, first, saves);
+        runReceiptTransferAttempt(staging, request, changed, saves);
+        check(saves.get() == 2, "different SHA-256 content invalidates the old completion receipt");
+    }
+
+    private static void runReceiptTransferAttempt(File staging, TransferRequest request,
+                                                  byte[] payload, AtomicInteger saves) throws Exception {
+        PipedInputStream receiverInput = new PipedInputStream(128 * 1024);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(128 * 1024);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                new IncomingTransferSession(staging, 0).receive(
+                        new DataInputStream(receiverInput), new DataOutputStream(receiverOutput),
+                        (incoming, offset, token) -> true,
+                        new IncomingTransferSession.DestinationWriter() {
+                            @Override public void saveVerifiedFile(File staged, String name, String mime,
+                                                                   CancellationToken token) {
+                                saves.incrementAndGet();
+                            }
+                        }, new CancellationToken(), null);
+            } catch (Throwable t) {
+                receiverError[0] = t;
+            } finally {
+                try { receiverOutput.close(); } catch (IOException ignored) {}
+                try { receiverInput.close(); } catch (IOException ignored) {}
+            }
+        }, "filemind-completion-receipt-test");
+        receiver.start();
+        try {
+            new OutgoingTransferSession().send(request, () -> new ByteArrayInputStream(payload),
+                    new DataInputStream(senderInput), new DataOutputStream(senderOutput),
+                    new CancellationToken(), null);
+        } finally {
+            senderOutput.close();
+            senderInput.close();
+        }
+        receiver.join(5000);
+        check(!receiver.isAlive(), "completion receipt receiver attempt terminates");
+        if (receiverError[0] != null) throw new AssertionError("completion receipt receiver failed", receiverError[0]);
     }
 
     private static void testHashMismatchNeverSaves() throws Exception {

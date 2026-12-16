@@ -6,7 +6,7 @@
 - compileSdk: 35
 - minSdk: 24
 - targetSdk: 35
-- App version: 1.8.1 (versionCode 9)
+- App version: 1.8.2 (versionCode 10)
 
 Run `gradle :app:assembleDebug`. The CI workflow runs the same command on GitHub-hosted Ubuntu with Android SDK Platform 35 and publishes `app-debug.apk` as the `filemind-debug-apk` artifact.
 
@@ -68,3 +68,15 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 - Folder manifest creation is idempotent: already existing unambiguous directories are reused. The receiver acknowledges the exact number of directory paths it resolved/created; the sender rejects a mismatched count. Path traversal, absolute paths, duplicate case-insensitive paths, file/directory conflicts, and provider failures fail closed.
 - V1 and V2 file request frames are unchanged. Empty-directory manifest transfers require V1.8.1 on the receiving device; V1.8.1 receivers continue to accept V1.8 file requests.
 - Core regression tests: 42.
+
+## V1.8.2 durable folder task resume
+
+- TransferHistoryDb migrates from SQLite schema v1 to v2 without deleting existing transfer history. New `folder_tasks` and `folder_task_items` tables store task state, peer label, the user-selected SAF tree URI, ordered relative file metadata, stable transfer IDs, optional provider last-modified timestamps, and per-item status/progress.
+- The task is committed atomically before the Bluetooth connection begins. Background interruption marks the active item INTERRUPTED and task PAUSED; process death is recovered on the next app launch by converting stale RUNNING rows to PAUSED/INTERRUPTED.
+- The user explicitly selects a resumable task, verifies/re-authorizes the same SAF tree if needed, and reconnects to a visible receiver. Inventory mismatches fail closed instead of silently binding old transfer IDs to different files.
+- Successfully completed files are skipped only when the provider supplies an unchanged, non-zero last-modified timestamp. If that metadata is missing or changed, the item is conservatively queued again with its stable transfer ID; the receiver revalidates partial data by SHA-256 only after fresh per-file consent.
+- The exact empty-directory relative paths are persisted and compared on resume, so same-count directory renames are not silently accepted. Completion is persisted after the receiver acknowledges the full manifest. Remaining directories are requested again only when not yet confirmed; SAF directory creation remains idempotent.
+- User-cancelled tasks remain visible as resumable jobs; resuming them is always a new explicit user action and the receiver asks for consent again.
+- The receiver writes a compact completion receipt (transfer ID, size, SHA-256 only) after a successful destination save. If the sender loses the final result and retries the same ID, the receiver requires fresh consent, compares the newly supplied hash, and returns success without saving a duplicate. Changed content invalidates the receipt and follows the normal verified save path.
+- Progress snapshots are written at 1 MiB intervals to avoid a database write for every 32 KiB ACK. Receiver ACKed staging data remains the authoritative byte-level resume point.
+- Core regression tests: 52. Physical Bluetooth and OEM SAF behavior still require two real devices.

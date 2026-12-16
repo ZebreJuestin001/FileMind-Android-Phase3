@@ -21,14 +21,24 @@ public final class UriTransferSource {
     private final ContentResolver resolver;
     private final Uri uri;
     private final TransferRequest request;
+    private final long lastModifiedMillis;
 
-    private UriTransferSource(ContentResolver resolver, Uri uri, TransferRequest request) {
+    private UriTransferSource(ContentResolver resolver, Uri uri, TransferRequest request,
+                              long lastModifiedMillis) {
         this.resolver = resolver; this.uri = uri; this.request = request;
+        this.lastModifiedMillis = Math.max(0L, lastModifiedMillis);
     }
 
     /** Builds a source from metadata already returned by a SAF document cursor. */
     public static UriTransferSource prepare(Context context, Uri uri, String displayName,
                                              String mimeType, long sizeBytes) throws IOException {
+        return prepare(context, uri, displayName, mimeType, sizeBytes, 0L);
+    }
+
+    /** Builds a source from SAF metadata, including an optional provider modification timestamp. */
+    public static UriTransferSource prepare(Context context, Uri uri, String displayName,
+                                             String mimeType, long sizeBytes,
+                                             long lastModifiedMillis) throws IOException {
         if (uri == null) throw new IOException("NO_FILE_SELECTED");
         if (sizeBytes < 0) throw new IOException("FILE_SIZE_UNAVAILABLE: folder provider omitted size metadata");
         ContentResolver resolver = context.getContentResolver();
@@ -40,7 +50,7 @@ public final class UriTransferSource {
         try {
             TransferRequest request = new TransferRequest(UUID.randomUUID().toString(),
                     com.filemind.nearby.core.TransferMetadata.sanitizeFileName(name), mime, sizeBytes);
-            return new UriTransferSource(resolver, uri, request);
+            return new UriTransferSource(resolver, uri, request, lastModifiedMillis);
         } catch (IllegalArgumentException e) {
             throw new IOException("INVALID_SOURCE_METADATA", e);
         }
@@ -73,7 +83,7 @@ public final class UriTransferSource {
         if (!isValidMime(mime)) mime = "application/octet-stream";
         TransferRequest request = new TransferRequest(UUID.randomUUID().toString(),
                 com.filemind.nearby.core.TransferMetadata.sanitizeFileName(name), mime, size);
-        return new UriTransferSource(resolver, uri, request);
+        return new UriTransferSource(resolver, uri, request, 0L);
     }
 
     private static boolean isValidMime(String mime) {
@@ -82,20 +92,21 @@ public final class UriTransferSource {
     }
 
     public TransferRequest request() { return request; }
+    public long lastModifiedMillis() { return lastModifiedMillis; }
 
     public UriTransferSource withTransferId(String transferId) {
         return new UriTransferSource(resolver, uri, new TransferRequest(transferId,
-                request.fileName, request.mimeType, request.sizeBytes, request.relativePath));
+                request.fileName, request.mimeType, request.sizeBytes, request.relativePath), lastModifiedMillis);
     }
 
     public UriTransferSource withFileName(String fileName) {
         return new UriTransferSource(resolver, uri, new TransferRequest(request.transferId,
-                fileName, request.mimeType, request.sizeBytes, request.relativePath));
+                fileName, request.mimeType, request.sizeBytes, request.relativePath), lastModifiedMillis);
     }
 
     public UriTransferSource withRelativePath(String relativePath) {
         return new UriTransferSource(resolver, uri, new TransferRequest(request.transferId,
-                request.fileName, request.mimeType, request.sizeBytes, relativePath));
+                request.fileName, request.mimeType, request.sizeBytes, relativePath), lastModifiedMillis);
     }
 
     public InputStream openAgain() throws IOException {
