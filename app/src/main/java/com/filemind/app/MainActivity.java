@@ -33,6 +33,7 @@ import com.filemind.nearby.android.IncomingTransferServer;
 import com.filemind.nearby.android.OutgoingTransferClient;
 import com.filemind.nearby.android.ReceiverConsentGate;
 import com.filemind.nearby.android.SafDirectoryWriter;
+import com.filemind.nearby.android.SafFolderScanner;
 import com.filemind.nearby.android.TransferHistoryDb;
 import com.filemind.nearby.android.TransferPickerIntents;
 import com.filemind.nearby.android.UriTransferSource;
@@ -61,6 +62,7 @@ public final class MainActivity extends Activity {
     private static final int REQ_ENABLE_BT = 13;
     private static final int REQ_SEND_PERMISSIONS = 14;
     private static final int REQ_RECEIVE_PERMISSIONS = 15;
+    private static final int REQ_FOLDER = 16;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -127,6 +129,7 @@ public final class MainActivity extends Activity {
         selectedFileText = text("尚未选择文件。", 14, 0xFF667085, false);
         content.addView(selectedFileText, margin(0, 2, 0, 8));
         addButton("① 选择文件（支持多选，最多 100 个）", 0xFF315CDA, v -> chooseFile());
+        addButton("选择文件夹（递归扫描，最多 100 个文件）", 0xFF315CDA, v -> chooseSourceFolder());
         addButton("② 搜索附近设备", 0xFF315CDA, v -> startDiscovery());
         devicesHeading = text("附近设备", 13, 0xFF667085, true);
         content.addView(devicesHeading, margin(0, 12, 0, 6));
@@ -228,6 +231,10 @@ public final class MainActivity extends Activity {
         startActivityForResult(intent, REQ_FILE);
     }
 
+    private void chooseSourceFolder() {
+        startActivityForResult(TransferPickerIntents.chooseSourceDirectory(), REQ_FOLDER);
+    }
+
     private void chooseReceiveDirectory() {
         startActivityForResult(TransferPickerIntents.chooseReceiveDirectory(), REQ_DIRECTORY);
     }
@@ -302,7 +309,7 @@ public final class MainActivity extends Activity {
                     .append(" · ").append(formatBytes(request.sizeBytes)).append("\n");
         }
         if (plan.size() > previewCount) message.append("以及另外 ").append(plan.size() - previewCount).append(" 个文件…\n");
-        message.append("\n每个文件会单独建立连接，并由接收方逐个确认。")
+        message.append("\n所有文件通过同一蓝牙连接顺序传输，并由接收方逐个确认。")
                 .append("\n只有接收方同意后，才会读取对应文件内容。")
                 .append("\n发送期间请保持本应用在前台。");
 
@@ -601,6 +608,27 @@ public final class MainActivity extends Activity {
                     });
                 } catch (Exception e) {
                     main.post(() -> toast("文件列表准备失败，未更新选择：" + safeMessage(e)));
+                }
+            });
+        } else if (requestCode == REQ_FOLDER && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri tree = data.getData();
+            TransferPickerIntents.persistReadGrant(getContentResolver(), data);
+            progressText.setText("正在递归扫描文件夹元数据…");
+            io.execute(() -> {
+                try {
+                    SafFolderScanner.ScanResult result = SafFolderScanner.scan(this, tree);
+                    main.post(() -> {
+                        selectedSources.clear();
+                        selectedSources.addAll(result.sources);
+                        selectedFileText.setText("文件夹扫描完成 · " + result.batch.size() + " 个文件 · 总计 "
+                                + formatBytes(result.batch.totalBytes()) + " · 目录 " + result.directoriesVisited);
+                        progressText.setText("已生成扁平化文件清单（文件名包含原目录层级）；尚未读取文件内容。点击搜索附近设备。");
+                    });
+                } catch (Exception e) {
+                    main.post(() -> {
+                        progressText.setText("文件夹扫描失败：" + safeMessage(e));
+                        toast("文件夹扫描失败：" + safeMessage(e));
+                    });
                 }
             });
         } else if (requestCode == REQ_DIRECTORY && resultCode == RESULT_OK && data != null && data.getData() != null) {
