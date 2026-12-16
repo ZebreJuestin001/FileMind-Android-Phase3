@@ -42,6 +42,13 @@ public final class TransferPickerIntents {
         return new ArrayList<>(unique);
     }
 
+    /** Selects a folder to scan as a transfer source; read-only access is sufficient. */
+    public static Intent chooseSourceDirectory() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        return i;
+    }
+
     public static Intent chooseReceiveDirectory() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
