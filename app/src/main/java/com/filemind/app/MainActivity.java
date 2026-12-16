@@ -846,6 +846,9 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         selectedSources.clear();
                         selectedSources.addAll(prepared);
+                        selectedSourceTree = null;
+                        activeFolderTaskId = null;
+                        selectedFolderDirectoryCount = 0;
                         selectedFolderManifest = FolderDirectoryManifest.empty();
                         selectedFolderManifestLines.clear();
                         viewFolderManifestButton.setVisibility(View.GONE);
@@ -859,6 +862,15 @@ public final class MainActivity extends Activity {
         } else if (requestCode == REQ_FOLDER && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri tree = data.getData();
             TransferPickerIntents.persistReadGrant(getContentResolver(), data);
+            if (pendingResumeTaskId != null) {
+                String taskId = pendingResumeTaskId;
+                pendingResumeTaskId = null;
+                prepareFolderTaskResume(taskId, tree);
+                return;
+            }
+            selectedSourceTree = tree;
+            activeFolderTaskId = null;
+            selectedFolderDirectoryCount = 0;
             progressText.setText("正在递归扫描文件夹元数据…");
             io.execute(() -> {
                 try {
@@ -866,6 +878,9 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         selectedSources.clear();
                         selectedSources.addAll(result.sources);
+                        selectedSourceTree = tree;
+                        activeFolderTaskId = null;
+                        selectedFolderDirectoryCount = result.directoryCount;
                         selectedFolderManifest = result.emptyDirectoryManifest;
                         selectedFolderManifestLines = new ArrayList<>(result.manifestLines);
                         viewFolderManifestButton.setVisibility(View.VISIBLE);
@@ -882,6 +897,8 @@ public final class MainActivity extends Activity {
                     });
                 }
             });
+        } else if (requestCode == REQ_FOLDER) {
+            pendingResumeTaskId = null;
         } else if (requestCode == REQ_DIRECTORY && resultCode == RESULT_OK && data != null && data.getData() != null) {
             receiveTree = data.getData();
             TransferPickerIntents.persistReadGrant(getContentResolver(), data);
