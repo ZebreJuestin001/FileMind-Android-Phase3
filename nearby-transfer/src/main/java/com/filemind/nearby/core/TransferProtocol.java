@@ -97,18 +97,36 @@ public final class TransferProtocol {
     }
 
     public static void writeFolderDirectoryManifestResult(DataOutputStream out,
-                                                          boolean accepted, String reason) throws IOException {
+                                                          boolean accepted, int completedDirectories,
+                                                          String reason) throws IOException {
+        if (completedDirectories < 0 || completedDirectories > FolderDirectoryManifest.MAX_DIRECTORIES
+                || (!accepted && completedDirectories != 0)) {
+            throw new IOException("INVALID_DIRECTORY_MANIFEST_RESULT");
+        }
         synchronized (out) {
             out.writeByte(TYPE_FOLDER_DIRECTORY_MANIFEST_RESULT);
             out.writeBoolean(accepted);
+            out.writeInt(completedDirectories);
             out.writeUTF(bounded(reason, 160));
             out.flush();
         }
     }
 
+    public static void writeFolderDirectoryManifestResult(DataOutputStream out,
+                                                          boolean accepted, String reason) throws IOException {
+        writeFolderDirectoryManifestResult(out, accepted, 0, reason);
+    }
+
     public static Decision readFolderDirectoryManifestResult(DataInputStream in) throws IOException {
         expectType(in, TYPE_FOLDER_DIRECTORY_MANIFEST_RESULT);
-        return new Decision(in.readBoolean(), 0, in.readUTF());
+        boolean accepted = in.readBoolean();
+        int completedDirectories = in.readInt();
+        String reason = in.readUTF();
+        if (completedDirectories < 0 || completedDirectories > FolderDirectoryManifest.MAX_DIRECTORIES
+                || (!accepted && completedDirectories != 0)) {
+            throw new IOException("INVALID_DIRECTORY_MANIFEST_RESULT");
+        }
+        return new Decision(accepted, completedDirectories, reason);
     }
 
     /** Reads the next request/control frame on a batch connection. */
