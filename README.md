@@ -1,4 +1,4 @@
-# FileMind — Android Phase 3 baseline + Nearby Transfer P1.8.0
+# FileMind — Android Phase 3 baseline + Nearby Transfer P1.8.1
 
 > This repository contains a clean Android Studio baseline with the Nearby Transfer Engine integrated as a reusable library. It does **not** claim to restore undocumented legacy Phase 1–3 features that were not available when the baseline was bootstrapped.
 
@@ -9,13 +9,14 @@
 - Device discovery, single/multi-file selection (up to 100 items), target confirmation, per-file receiver consent, sequential send queue, progress, cancellation, retry/resume protocol, CRC32 chunk checks, SHA-256 final verification, SAF destination directory, and local SQLite history.
 - Visibility is off by default. Receiver visibility is requested only after the user taps the receive action, using Android's system discoverability confirmation for 120 seconds (bounded by 300 seconds). Expiry stops new incoming connections but does not kill an already accepted transfer.
 - No silent background scan or transfer. Leaving the foreground closes sockets and preserves acknowledged partial data for a later, newly approved retry. The receiver can cancel an active transfer; long hashing and destination verification also observe cancellation.
-- Source bytes and SHA-256 are not opened/calculated until the receiver explicitly accepts the offer. Before consent, only transfer ID, display filename, MIME type, and file size are sent. The app reads size/name/type from the document provider metadata; it refuses providers that cannot report size without reading file bytes.
+- Source bytes and SHA-256 are not opened/calculated until the receiver explicitly accepts each file offer. A file request discloses only its transfer ID, sanitized name, MIME type, size, and (for folder transfers) relative directory path. Empty-directory paths are sent separately as a bounded manifest and require their own receiver approval before any directories are created. The app reads size/name/type from provider metadata and refuses providers that cannot report size without reading file bytes.
 - Interrupted sends can be retried against the same visible peer and filename/size. The previous transfer ID is reused; the receiver revalidates the digest after fresh consent before reusing its partial file.
 - V1.4 rejects document providers whose actual stream length differs from the advertised size before sending the content hash or any file chunks. Bluetooth listener expiry/close now captures the active server socket safely to avoid a null-field race.
 - V1.5 treats foreground worker shutdown as a non-destructive interruption: long SHA-256 and SAF save/read-back work checks worker interruption and aborts at the next available I/O boundary, temporary destination documents are removed, and already-ACKed staging data plus resume metadata remain available for a newly approved retry.
 - V1.6 adds an immutable batch plan with file-count/aggregate-size validation, duplicate transfer-ID rejection, persisted read grants for every selected URI, sequential per-file Bluetooth sessions, and whole-queue cancellation/background pause, including cancellation during the pre-connect window. Each file keeps the existing consent-before-open protocol.
 - V1.7 adds recursive SAF source-folder selection and a bounded metadata-only scan.
 - V1.8 restores the original relative folder structure at the receiver. Folder entries use protocol V2 with a validated relative path; the receiver creates directories only under the explicitly selected SAF destination tree, reuses existing directories, rejects file/directory conflicts, and resolves filename collisions within the correct directory. V1 single-file frames remain unchanged, and V1.8 receivers accept both V1 and V2. Folder-path transfers require a V1.8 receiver.
+- V1.8.1 adds a complete local folder inventory and consent-gated empty-directory recreation. The sender transmits only the bounded list of empty relative directory paths in a V3 control frame; the receiver explicitly approves it before creating folders inside the chosen SAF destination. Files remain separately approved one by one, and their contents remain unopened until consent. Directory-only folders are supported.
 - GitHub Actions builds a Debug APK and uploads it as a workflow artifact.
 
 ## P1 / P2 feature list
@@ -45,15 +46,15 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Tests and evidence
 
-`tests/run-core-tests.sh` runs deterministic pure-Java protocol and resume-retention tests without Android hardware (35/35 expected after this change). GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
+`tests/run-core-tests.sh` runs deterministic pure-Java protocol and resume-retention tests without Android hardware (42/42 expected after this change). GitHub Actions separately runs Android Gradle compilation and produces the APK artifact. Real Bluetooth pairing/throughput, OEM ROM compatibility, and physical-device storage-provider behavior still require two physical Android devices; a passing JVM test is not evidence of a radio test.
 
 ## Security boundaries
 
 - The receiver's consent is per transfer request and per retry; expired dialogs are dismissed and late taps cannot approve a timed-out request.
 - Pairing approval is not file-receive approval.
-- No source bytes or digest are accessed before receiver approval. Folder requests disclose only a validated path relative to the user-selected source folder; no absolute source path is transmitted.
+- No source bytes or digest are accessed before per-file receiver approval. Folder file requests disclose only validated relative paths; empty-directory paths are disclosed in a separate bounded manifest requiring explicit approval. No absolute source path is transmitted.
 - Secure RFCOMM only; no insecure fallback.
-- No Bluetooth MAC address or source file path is stored in transfer history.
+- No Bluetooth MAC address or absolute source path is stored in transfer history; folder-relative display paths may be retained for transfer identification.
 - Receiver writes into app-private persistent staging, verifies SHA-256, then copies to the user-selected SAF directory and reads the saved object back for a second SHA-256 check. Abandoned partials older than seven days are pruned without discarding active resume sidecars.
 - No background service is started in P1.
 

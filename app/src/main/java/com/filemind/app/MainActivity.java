@@ -38,6 +38,7 @@ import com.filemind.nearby.android.TransferHistoryDb;
 import com.filemind.nearby.android.TransferPickerIntents;
 import com.filemind.nearby.android.UriTransferSource;
 import com.filemind.nearby.core.CancellationToken;
+import com.filemind.nearby.core.FolderDirectoryManifest;
 import com.filemind.nearby.core.TransferBatch;
 import com.filemind.nearby.core.TransferRequest;
 
@@ -73,6 +74,9 @@ public final class MainActivity extends Activity {
     private volatile OutgoingTransferClient senderClient;
     private volatile CancellationToken senderToken;
     private final List<UriTransferSource> selectedSources = new ArrayList<>();
+    private FolderDirectoryManifest selectedFolderManifest = FolderDirectoryManifest.empty();
+    private List<String> selectedFolderManifestLines = new ArrayList<>();
+    private Button viewFolderManifestButton;
     private Uri receiveTree;
     private TransferRequest incomingRequest;
     private String incomingPeer = "Nearby device";
@@ -130,6 +134,8 @@ public final class MainActivity extends Activity {
         content.addView(selectedFileText, margin(0, 2, 0, 8));
         addButton("① 选择文件（支持多选，最多 100 个）", 0xFF315CDA, v -> chooseFile());
         addButton("选择文件夹（递归扫描，最多 100 个文件）", 0xFF315CDA, v -> chooseSourceFolder());
+        viewFolderManifestButton = addButton("查看完整文件夹清单", 0xFF475467, v -> showFolderManifest());
+        viewFolderManifestButton.setVisibility(View.GONE);
         addButton("② 搜索附近设备", 0xFF315CDA, v -> startDiscovery());
         devicesHeading = text("附近设备", 13, 0xFF667085, true);
         content.addView(devicesHeading, margin(0, 12, 0, 6));
@@ -235,12 +241,29 @@ public final class MainActivity extends Activity {
         startActivityForResult(TransferPickerIntents.chooseSourceDirectory(), REQ_FOLDER);
     }
 
+    private void showFolderManifest() {
+        if (selectedFolderManifestLines.isEmpty()) { toast("当前没有文件夹清单"); return; }
+        StringBuilder listing = new StringBuilder();
+        for (String line : selectedFolderManifestLines) listing.append(line).append("\n");
+        ScrollView scroll = new ScrollView(this);
+        TextView body = text(listing.toString(), 13, 0xFF334155, false);
+        body.setPadding(dp(16), dp(10), dp(16), dp(10));
+        scroll.addView(body);
+        new AlertDialog.Builder(this)
+                .setTitle("完整文件夹清单 · " + selectedFolderManifestLines.size() + " 项")
+                .setView(scroll)
+                .setPositiveButton("关闭", null)
+                .show();
+    }
+
     private void chooseReceiveDirectory() {
         startActivityForResult(TransferPickerIntents.chooseReceiveDirectory(), REQ_DIRECTORY);
     }
 
     private void startDiscovery() {
-        if (selectedSources.isEmpty()) { toast("请先选择要发送的文件"); return; }
+        if (selectedSources.isEmpty() && selectedFolderManifest.isEmpty()) {
+            toast("请先选择文件或包含目录的文件夹"); return;
+        }
         if (!ensurePermissions(BluetoothPermissionPolicy.senderPermissions(), REQ_SEND_PERMISSIONS)) return;
         if (!ensureBluetoothEnabled()) return;
         stopDiscovery();
@@ -280,6 +303,7 @@ public final class MainActivity extends Activity {
 
     private void confirmSend(BluetoothDevice device, String displayName) {
         final TransferBatch plan;
+        final FolderDirectoryManifest directoryManifest = selectedFolderManifest;
         final List<BatchItem> items = new ArrayList<>();
         try {
             List<TransferRequest> requests = new ArrayList<>();
@@ -291,37 +315,54 @@ public final class MainActivity extends Activity {
                 if (resumeId != null && !usedResumeIds.add(resumeId)) resumeId = null;
                 items.add(new BatchItem(source, resumeId));
             }
-            plan = new TransferBatch(requests);
+            plan = requests.isEmpty() ? null : new TransferBatch(requests);
+            if (plan == null && (directoryManifest == null || directoryManifest.isEmpty())) {
+                throw new IllegalArgumentException("FOLDER_HAS_NO_TRANSFERABLE_CONTENT");
+            }
         } catch (RuntimeException e) {
-            toast("批量文件列表无效：" + safeMessage(e));
+            toast("文件夹清单无效：" + safeMessage(e));
             return;
         }
 
+        int fileCount = plan == null ? 0 : plan.size();
+        long totalBytes = plan == null ? 0L : plan.totalBytes();
         StringBuilder message = new StringBuilder();
         message.append("目标设备：").append(displayName)
-                .append("\n文件数量：").append(plan.size())
-                .append("\n总大小：").append(formatBytes(plan.totalBytes()))
+                .append("\n文件数量：").append(fileCount)
+                .append("\n空目录数量：").append(directoryManifest == null ? 0 : directoryManifest.size())
+                .append("\n总大小：").append(formatBytes(totalBytes))
                 .append("\n\n");
-        int previewCount = Math.min(5, plan.size());
+        int previewCount = Math.min(5, fileCount);
         for (int i = 0; i < previewCount; i++) {
             TransferRequest request = plan.get(i);
-            message.append(i + 1).append(". ").append(request.displayPath())
+            message.append("[文件] ").append(request.displayPath())
                     .append(" · ").append(formatBytes(request.sizeBytes)).append("\n");
         }
-        if (plan.size() > previewCount) message.append("以及另外 ").append(plan.size() - previewCount).append(" 个文件…\n");
-        message.append("\n所有文件通过同一蓝牙连接顺序传输，并由接收方逐个确认。")
-                .append("\n只有接收方同意后，才会读取对应文件内容。")
+        if (fileCount > previewCount) {
+            message.append("以及另外 ").append(fileCount - previewCount).append(" 个文件…\n");
+        }
+        int directoryPreview = Math.min(5, directoryManifest == null ? 0 : directoryManifest.size());
+        for (int i = 0; i < directoryPreview; i++) {
+            message.append("[空目录] ").append(directoryManifest.paths().get(i)).append("\n");
+        }
+        if (directoryManifest != null && directoryManifest.size() > directoryPreview) {
+            message.append("以及另外 ").append(directoryManifest.size() - directoryPreview).append(" 个空目录…\n");
+        }
+        message.append("\n空目录清单会先单独请求接收方同意；文件仍然逐个请求授权。")
+                .append("\n只有接收方同意对应文件后，才会读取文件内容。")
                 .append("\n发送期间请保持本应用在前台。");
 
         new AlertDialog.Builder(this)
-                .setTitle(plan.size() == 1 ? "确认发送" : "确认批量发送")
+                .setTitle(fileCount == 0 ? "确认创建空目录" : (fileCount == 1 ? "确认发送" : "确认批量发送"))
                 .setMessage(message.toString())
                 .setNegativeButton("取消", null)
-                .setPositiveButton("开始发送", (d, w) -> sendBatchTo(device, displayName, items))
+                .setPositiveButton("开始发送",
+                        (d, w) -> sendBatchTo(device, displayName, items, directoryManifest))
                 .show();
     }
 
-    private void sendBatchTo(BluetoothDevice device, String peerName, List<BatchItem> items) {
+    private void sendBatchTo(BluetoothDevice device, String peerName, List<BatchItem> items,
+                             FolderDirectoryManifest directoryManifest) {
         stopDiscovery();
         final List<UriTransferSource> queue = new ArrayList<>();
         for (BatchItem item : items) {
@@ -337,7 +378,8 @@ public final class MainActivity extends Activity {
         sending = true;
         cancelButton.setEnabled(true);
         progressBar.setProgress(0);
-        progressText.setText("准备通过一个蓝牙连接发送 " + queue.size() + " 个文件…");
+        progressText.setText("准备通过一个蓝牙连接发送 " + queue.size() + " 个文件和 "
+                + (directoryManifest == null ? 0 : directoryManifest.size()) + " 个空目录…");
 
         io.execute(() -> {
             final int[] completed = {0};
@@ -345,8 +387,13 @@ public final class MainActivity extends Activity {
             final int[] processed = {0};
             final int[] currentIndex = {-1};
             final String[] lastError = {""};
+            final int[] directoriesConfirmed = {0};
             try {
-                client.sendBatch(adapter, device, queue, token, new OutgoingTransferClient.BatchListener() {
+                client.sendBatch(adapter, device, queue, directoryManifest, token, new OutgoingTransferClient.BatchListener() {
+                    @Override public void onDirectoryManifestFinished(int requested, int completed,
+                                                                       String resultCode, String message) {
+                        if ("COMPLETED".equals(resultCode)) directoriesConfirmed[0] = completed;
+                    }
                     @Override public void onFileStarted(int index, int count, UriTransferSource source) {
                         currentIndex[0] = index;
                         TransferRequest request = source.request();
@@ -403,15 +450,18 @@ public final class MainActivity extends Activity {
             final boolean paused = backgroundPause;
             final boolean cancelled = batchCancelRequested || explicitSendCancel;
             final String error = lastError[0];
+            final int confirmedDirectories = directoriesConfirmed[0];
             main.post(() -> {
                 sending = false;
                 senderClient = null;
                 senderToken = null;
                 cancelButton.setEnabled(false);
-                String state = paused ? "已暂停（页面离开前台）" : (cancelled ? "已停止" : "处理完成");
-                progressText.setText("批量发送" + state + "：成功 " + successCount
+                String state = paused ? "已暂停（页面离开前台）" : (cancelled ? "已停止"
+                        : (successCount == 0 && failedCount == 0 && !error.isEmpty() ? "未完成" : "处理完成"));
+                progressText.setText("文件夹任务" + state + "：文件成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
-                        + (error.isEmpty() ? "" : "\\n最后错误：" + error));
+                        + "，空目录已确认创建 " + confirmedDirectories
+                        + (error.isEmpty() ? "" : "\n最后错误：" + error));
                 showHistory();
             });
         });
@@ -450,6 +500,35 @@ public final class MainActivity extends Activity {
                 if (dialog.isShowing()) dialog.dismiss();
             }));
             if (!decision.isResolved() && !isFinishing() && !isDestroyed()) dialog.show();
+        }), (manifest, decision) -> runOnUiThread(() -> {
+            if (decision.isResolved() || isFinishing() || isDestroyed()) { decision.reject(); return; }
+            StringBuilder listing = new StringBuilder();
+            for (String pathValue : manifest.paths()) {
+                listing.append("📁 ").append(pathValue).append("\n");
+            }
+            ScrollView directoryScroll = new ScrollView(this);
+            TextView directoryText = text(listing.toString(), 14, 0xFF334155, false);
+            directoryText.setPadding(dp(18), dp(10), dp(18), dp(10));
+            directoryScroll.addView(directoryText);
+            LinearLayout directoryContent = new LinearLayout(this);
+            directoryContent.setOrientation(LinearLayout.VERTICAL);
+            TextView explanation = text("发送方请求在你选择的接收目录下创建以下目录。不会写入文件内容；后续文件仍需逐个同意。",
+                    14, 0xFF334155, false);
+            explanation.setPadding(dp(18), dp(10), dp(18), dp(8));
+            directoryContent.addView(explanation);
+            directoryContent.addView(directoryScroll, new LinearLayout.LayoutParams(-1, dp(260)));
+            AlertDialog directoryDialog = new AlertDialog.Builder(this)
+                    .setTitle("收到空目录清单 · " + manifest.size() + " 个目录")
+                    .setView(directoryContent)
+                    .setCancelable(false)
+                    .setNegativeButton("拒绝", (d, w) -> decision.reject())
+                    .setPositiveButton("同意创建", (d, w) -> decision.accept())
+                    .setOnCancelListener(d -> decision.reject())
+                    .create();
+            decision.setOnExpired(() -> main.post(() -> {
+                if (directoryDialog.isShowing()) directoryDialog.dismiss();
+            }));
+            if (!decision.isResolved() && !isFinishing() && !isDestroyed()) directoryDialog.show();
         }));
         IncomingTransferServer.Listener listener = new IncomingTransferServer.Listener() {
             @Override public void onSessionStarted(String peerLabel) {
@@ -500,7 +579,7 @@ public final class MainActivity extends Activity {
         };
         try {
             IncomingTransferServer startedServer = new IncomingTransferServer(adapter, new File(getFilesDir(), "nearby-incoming"),
-                    gate, new SafDirectoryWriter(getContentResolver(), receiveTree), listener);
+                    gate, gate, new SafDirectoryWriter(getContentResolver(), receiveTree), listener);
             receiverServer = startedServer;
             startedServer.startForVisibility(grantedSeconds);
             receiverStarting = false;
@@ -605,6 +684,9 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         selectedSources.clear();
                         selectedSources.addAll(prepared);
+                        selectedFolderManifest = FolderDirectoryManifest.empty();
+                        selectedFolderManifestLines.clear();
+                        viewFolderManifestButton.setVisibility(View.GONE);
                         selectedFileText.setText(plan.size() + " 个文件 · 总计 " + formatBytes(plan.totalBytes()));
                         progressText.setText("文件列表已准备。点击搜索附近设备。");
                     });
@@ -622,9 +704,14 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         selectedSources.clear();
                         selectedSources.addAll(result.sources);
-                        selectedFileText.setText("文件夹扫描完成 · " + result.batch.size() + " 个文件 · 总计 "
-                                + formatBytes(result.batch.totalBytes()) + " · 目录 " + result.directoriesVisited);
-                        progressText.setText("文件夹清单已准备；接收端将恢复原始子文件夹结构。尚未读取文件内容。点击搜索附近设备。");
+                        selectedFolderManifest = result.emptyDirectoryManifest;
+                        selectedFolderManifestLines = new ArrayList<>(result.manifestLines);
+                        viewFolderManifestButton.setVisibility(View.VISIBLE);
+                        selectedFileText.setText("文件夹扫描完成 · 文件 " + result.sources.size()
+                                + " · 目录 " + result.directoryCount
+                                + " · 空目录 " + result.emptyDirectoryManifest.size()
+                                + " · 总计 " + formatBytes(result.totalBytes));
+                        progressText.setText("完整清单已生成。空目录将在接收方单独同意后创建；文件仍逐个授权。尚未读取文件内容。点击搜索附近设备。");
                     });
                 } catch (Exception e) {
                     main.post(() -> {

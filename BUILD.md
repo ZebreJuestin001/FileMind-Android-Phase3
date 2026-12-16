@@ -6,7 +6,7 @@
 - compileSdk: 35
 - minSdk: 24
 - targetSdk: 35
-- App version: 1.8.0 (versionCode 8)
+- App version: 1.8.1 (versionCode 9)
 
 Run `gradle :app:assembleDebug`. The CI workflow runs the same command on GitHub-hosted Ubuntu with Android SDK Platform 35 and publishes `app-debug.apk` as the `filemind-debug-apk` artifact.
 
@@ -58,3 +58,13 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 - Resume sidecars include the relative path; partial bytes from a different destination path are never reused.
 - Relative paths reject absolute paths, drive prefixes, empty components, dot/dot-dot traversal, more than 16 components, or more than 1,024 characters.
 - Core regression tests: 35.
+
+## V1.8.1 empty-directory restoration and folder inventory
+
+- The SAF scanner now retains a complete local inventory of every file and directory, while continuing to read metadata only and never opening file content during scanning.
+- Empty directory subtrees are identified separately from directories containing files. Directory-only folder selections are valid; a truly empty selected root is reported as having no transferable content.
+- A bounded V3 control frame carries only empty relative directory paths (up to 500 paths / 32,768 total path characters). The receiver must explicitly approve this manifest before the SAF writer creates the directories beneath the user-selected destination root.
+- File requests continue to require separate per-file consent. No file names, sizes, hashes or content bytes are included in the directory manifest; hashes and file bytes remain behind the per-file approval gate.
+- Folder manifest creation is idempotent: already existing unambiguous directories are reused. The receiver acknowledges the exact number of directory paths it resolved/created; the sender rejects a mismatched count. Path traversal, absolute paths, duplicate case-insensitive paths, file/directory conflicts, and provider failures fail closed.
+- V1 and V2 file request frames are unchanged. Empty-directory manifest transfers require V1.8.1 on the receiving device; V1.8.1 receivers continue to accept V1.8 file requests.
+- Core regression tests: 42.

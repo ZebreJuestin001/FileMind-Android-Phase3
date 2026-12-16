@@ -5,6 +5,8 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 
 import com.filemind.nearby.core.CancellationToken;
+import com.filemind.nearby.core.FolderDirectoryManifest;
+import com.filemind.nearby.core.TransferProtocol;
 import com.filemind.nearby.core.OutgoingTransferSession;
 
 import java.io.DataInputStream;
@@ -52,6 +54,8 @@ public final class OutgoingTransferClient {
         void onFileStarted(int index, int count, UriTransferSource source);
         void onFileProgress(int index, int count, long transferred, long total);
         void onFileFinished(int index, int count, UriTransferSource source, String resultCode, String message);
+        default void onDirectoryManifestFinished(int requested, int completed,
+                                                 String resultCode, String message) {}
     }
 
     /**
@@ -61,7 +65,20 @@ public final class OutgoingTransferClient {
      */
     public void sendBatch(BluetoothAdapter adapter, BluetoothDevice device, List<UriTransferSource> sources,
                           CancellationToken cancellation, BatchListener listener) throws IOException {
-        if (sources == null || sources.isEmpty()) throw new IOException("BATCH_EMPTY");
+        sendBatch(adapter, device, sources, FolderDirectoryManifest.empty(), cancellation, listener);
+    }
+
+    /**
+     * Sends an optional, separately approved empty-directory manifest before the existing
+     * per-file consent queue. A directory-only folder is a valid batch.
+     */
+    public void sendBatch(BluetoothAdapter adapter, BluetoothDevice device, List<UriTransferSource> sources,
+                          FolderDirectoryManifest directoryManifest, CancellationToken cancellation,
+                          BatchListener listener) throws IOException {
+        if (sources == null) throw new IOException("BATCH_NULL_SOURCES");
+        if ((directoryManifest == null || directoryManifest.isEmpty()) && sources.isEmpty()) {
+            throw new IOException("BATCH_EMPTY");
+        }
         cancellation.throwIfCancelled();
         BluetoothSocket socket = BluetoothRfcomm.createClientSocket(adapter, device);
         activeSocket = socket;
@@ -74,6 +91,25 @@ public final class OutgoingTransferClient {
                  DataInputStream in = new DataInputStream(socket.getInputStream());
                  DataOutputStream out = new DataOutputStream(socket.getOutputStream())) {
                 activeOutput = out;
+                if (directoryManifest != null && !directoryManifest.isEmpty()) {
+                    cancellation.throwIfCancelled();
+                    TransferProtocol.writeFolderDirectoryManifest(out, directoryManifest);
+                    TransferProtocol.Decision directoryDecision =
+                            TransferProtocol.readFolderDirectoryManifestResult(in);
+                    if (!directoryDecision.accepted) {
+                        if (listener != null) listener.onDirectoryManifestFinished(
+                                directoryManifest.size(), 0, "REJECTED", directoryDecision.reason);
+                        throw new IOException("FOLDER_DIRECTORIES_REJECTED: " + directoryDecision.reason);
+                    }
+                    if (directoryDecision.resumeOffset != directoryManifest.size()) {
+                        if (listener != null) listener.onDirectoryManifestFinished(
+                                directoryManifest.size(), (int) directoryDecision.resumeOffset,
+                                "FAILED", "FOLDER_DIRECTORY_COUNT_MISMATCH");
+                        throw new IOException("FOLDER_DIRECTORY_COUNT_MISMATCH");
+                    }
+                    if (listener != null) listener.onDirectoryManifestFinished(
+                            directoryManifest.size(), (int) directoryDecision.resumeOffset, "COMPLETED", "");
+                }
                 for (int i = 0; i < sources.size(); i++) {
                     cancellation.throwIfCancelled();
                     final int index = i;
