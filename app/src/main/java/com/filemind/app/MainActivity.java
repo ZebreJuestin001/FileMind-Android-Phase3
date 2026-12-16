@@ -559,15 +559,33 @@ public final class MainActivity extends Activity {
             final int[] currentIndex = {-1};
             final String[] lastError = {""};
             final int[] directoriesConfirmed = {0};
+            boolean taskPersisted = folderTaskId == null || !createFolderTask;
             try {
-                client.sendBatch(adapter, device, queue, directoryManifest, token, new OutgoingTransferClient.BatchListener() {
-                    @Override public void onDirectoryManifestFinished(int requested, int completed,
-                                                                       String resultCode, String message) {
-                        if ("COMPLETED".equals(resultCode)) directoriesConfirmed[0] = completed;
+                if (folderTaskId != null) {
+                    if (createFolderTask) {
+                        history.createFolderTask(folderTaskId, peerName, sourceTreeUri, queue,
+                                directoryManifest, totalDirectories);
+                        taskPersisted = true;
                     }
+                    history.updateFolderTaskStatus(folderTaskId, "RUNNING");
+                }
+
+                client.sendBatch(adapter, device, queue, directoryManifest, token,
+                        new OutgoingTransferClient.BatchListener() {
+                    @Override public void onDirectoryManifestFinished(int requested, int done,
+                                                                       String resultCode, String message) {
+                        if ("COMPLETED".equals(resultCode)) {
+                            directoriesConfirmed[0] = done;
+                            if (folderTaskId != null) history.updateFolderDirectoriesCompleted(folderTaskId);
+                        }
+                    }
+
                     @Override public void onFileStarted(int index, int count, UriTransferSource source) {
                         currentIndex[0] = index;
                         TransferRequest request = source.request();
+                        if (folderTaskId != null) {
+                            history.updateFolderItemStatus(folderTaskId, request.transferId, "RUNNING");
+                        }
                         main.post(() -> {
                             progressBar.setProgress(0);
                             progressText.setText("文件 " + (index + 1) + "/" + count
@@ -576,6 +594,10 @@ public final class MainActivity extends Activity {
                     }
 
                     @Override public void onFileProgress(int index, int count, long done, long total) {
+                        if (folderTaskId != null) {
+                            history.updateFolderItemProgress(folderTaskId,
+                                    queue.get(index).request().transferId, done);
+                        }
                         main.post(() -> {
                             updateProgress(done, total);
                             if (count > 1) {
@@ -590,6 +612,11 @@ public final class MainActivity extends Activity {
                         TransferRequest request = source.request();
                         history.add(request.transferId, "OUT", peerName, request.displayPath(),
                                 request.sizeBytes, null, resultCode, null);
+                        if (folderTaskId != null) {
+                            String itemStatus = "COMPLETED".equals(resultCode) ? "COMPLETED"
+                                    : ("REJECTED".equals(resultCode) ? "REJECTED" : "FAILED");
+                            history.updateFolderItemStatus(folderTaskId, request.transferId, itemStatus);
+                        }
                         if ("COMPLETED".equals(resultCode)) completed[0]++; else failed[0]++;
                         processed[0] = index + 1;
                         currentIndex[0] = -1;
@@ -609,10 +636,23 @@ public final class MainActivity extends Activity {
                     TransferRequest request = queue.get(failedIndex).request();
                     history.add(request.transferId, "OUT", peerName, request.displayPath(),
                             request.sizeBytes, null, result, null);
+                    if (folderTaskId != null && taskPersisted) {
+                        history.updateFolderItemStatus(folderTaskId, request.transferId,
+                                FolderTransferTaskState.itemStatusAfterInterruption(backgroundPause, explicitSendCancel));
+                    }
                     failed[0]++;
                     processed[0] = failedIndex + 1;
                     currentIndex[0] = -1;
                 }
+            }
+
+            String finalTaskStatus = null;
+            if (folderTaskId != null && taskPersisted) {
+                boolean allComplete = history.areFolderTaskItemsComplete(folderTaskId)
+                        && history.areFolderDirectoriesComplete(folderTaskId);
+                finalTaskStatus = FolderTransferTaskState.taskStatusAfterRun(
+                        allComplete, backgroundPause, explicitSendCancel);
+                history.updateFolderTaskStatus(folderTaskId, finalTaskStatus);
             }
 
             final int successCount = completed[0];
@@ -622,6 +662,7 @@ public final class MainActivity extends Activity {
             final boolean cancelled = batchCancelRequested || explicitSendCancel;
             final String error = lastError[0];
             final int confirmedDirectories = directoriesConfirmed[0];
+            final String savedTaskStatus = finalTaskStatus;
             main.post(() -> {
                 sending = false;
                 senderClient = null;
@@ -632,7 +673,17 @@ public final class MainActivity extends Activity {
                 progressText.setText("文件夹任务" + state + "：文件成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
                         + "，空目录已确认创建 " + confirmedDirectories
+                        + (savedTaskStatus == null ? "" : " · 任务状态 " + savedTaskStatus)
                         + (error.isEmpty() ? "" : "\n最后错误：" + error));
+                if (folderTaskId != null) {
+                    selectedSources.clear();
+                    selectedFolderManifest = FolderDirectoryManifest.empty();
+                    selectedSourceTree = null;
+                    selectedFolderDirectoryCount = 0;
+                    activeFolderTaskId = null;
+                    viewFolderManifestButton.setVisibility(View.GONE);
+                    refreshResumeFolderTaskButton();
+                }
                 showHistory();
             });
         });
