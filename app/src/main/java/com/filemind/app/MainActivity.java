@@ -505,15 +505,25 @@ public final class MainActivity extends Activity {
             TextView directoryText = text(listing.toString(), 14, 0xFF334155, false);
             directoryText.setPadding(dp(18), dp(10), dp(18), dp(10));
             directoryScroll.addView(directoryText);
-            new AlertDialog.Builder(this)
+            LinearLayout directoryContent = new LinearLayout(this);
+            directoryContent.setOrientation(LinearLayout.VERTICAL);
+            TextView explanation = text("发送方请求在你选择的接收目录下创建以下目录。不会写入文件内容；后续文件仍需逐个同意。",
+                    14, 0xFF334155, false);
+            explanation.setPadding(dp(18), dp(10), dp(18), dp(8));
+            directoryContent.addView(explanation);
+            directoryContent.addView(directoryScroll, new LinearLayout.LayoutParams(-1, dp(260)));
+            AlertDialog directoryDialog = new AlertDialog.Builder(this)
                     .setTitle("收到空目录清单 · " + manifest.size() + " 个目录")
-                    .setMessage("发送方请求在你选择的接收目录下创建以下目录。不会写入文件内容；后续文件仍需逐个同意。")
-                    .setView(directoryScroll)
+                    .setView(directoryContent)
                     .setCancelable(false)
                     .setNegativeButton("拒绝", (d, w) -> decision.reject())
                     .setPositiveButton("同意创建", (d, w) -> decision.accept())
                     .setOnCancelListener(d -> decision.reject())
-                    .show();
+                    .create();
+            decision.setOnExpired(() -> main.post(() -> {
+                if (directoryDialog.isShowing()) directoryDialog.dismiss();
+            }));
+            if (!decision.isResolved() && !isFinishing() && !isDestroyed()) directoryDialog.show();
         }));
         IncomingTransferServer.Listener listener = new IncomingTransferServer.Listener() {
             @Override public void onSessionStarted(String peerLabel) {
