@@ -571,6 +571,12 @@ public final class MainActivity extends Activity {
                         taskPersisted = true;
                     }
                     history.updateFolderTaskStatus(folderTaskId, "RUNNING");
+                    if (!createFolderTask) {
+                        TransferHistoryDb.FolderTaskSummary previous = history.getFolderTask(folderTaskId);
+                        if (previous != null && previous.directoriesCompleted) {
+                            directoriesConfirmed[0] = previous.emptyDirectoryCount;
+                        }
+                    }
                 }
 
                 client.sendBatch(adapter, device, queue, directoryManifest, token,
@@ -600,9 +606,13 @@ public final class MainActivity extends Activity {
                     @Override public void onFileProgress(int index, int count, long done, long total) {
                         if (folderTaskId != null
                                 && (done == total || done - lastPersistedProgress[0] >= 1024L * 1024L)) {
-                            history.updateFolderItemProgress(folderTaskId,
-                                    queue.get(index).request().transferId, done);
-                            lastPersistedProgress[0] = done;
+                            try {
+                                history.updateFolderItemProgress(folderTaskId,
+                                        queue.get(index).request().transferId, done);
+                                lastPersistedProgress[0] = done;
+                            } catch (RuntimeException ignored) {
+                                // Progress snapshots are advisory; receiver fsynced ACKs remain authoritative.
+                            }
                         }
                         main.post(() -> {
                             updateProgress(done, total);
