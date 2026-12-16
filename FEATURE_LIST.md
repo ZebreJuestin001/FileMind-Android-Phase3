@@ -26,4 +26,7 @@ V1.8 folder restoration: protocol V2 relative-path metadata for folder entries; 
 V1.8.1: complete local file-and-directory inventory; directory-only folder selections; V3 bounded empty-directory manifest; explicit receiver approval before SAF directory creation; files continue to require independent approval; parent-first idempotent folder creation; manifest path/count/aggregate-length validation. Core tests: 42.
 
 
-V1.8.2: SQLite v2 durable folder tasks; ordered item manifest and stable transfer IDs; crash recovery of RUNNING tasks to PAUSED; explicit task selection and SAF reauthorization; per-file status/progress snapshots; skip completed files only when provider modification time is present and unchanged; resume partial files using existing receiver SHA-256 validation after fresh consent; persist empty-directory acknowledgement. Core tests: 50.
+V1.8.2: SQLite v2 durable folder tasks; ordered item manifest and stable transfer IDs; crash recovery of RUNNING tasks to PAUSED; explicit task selection and SAF reauthorization; per-file status/progress snapshots; skip completed files only when provider modification time is present and unchanged; resume partial files using existing receiver SHA-256 validation after fresh consent; persist empty-directory acknowledgement. Core tests: 52.
+
+
+V1.8.2 reliability addition: receiver-side compact completion receipts make retries idempotent across the ambiguous window where the destination save succeeds but the sender loses the final result. Fresh consent and SHA-256 comparison are still required; changed content invalidates the receipt.
