@@ -1032,7 +1032,7 @@ public final class CoreTests {
         new Random(2026).nextBytes(payload);
         String id = java.util.UUID.randomUUID().toString();
         TransferRequest request = new TransferRequest(id, "receipt.bin",
-                "application/octet-stream", payload.length, "Exports");
+                "application/octet-stream", payload.length);
         File root = Files.createTempDirectory("filemind-completed-receipt").toFile();
         File staging = new File(root, "staging");
         AtomicInteger saves = new AtomicInteger();
@@ -1052,7 +1052,7 @@ public final class CoreTests {
         new Random(2).nextBytes(changed);
         String id = java.util.UUID.randomUUID().toString();
         TransferRequest request = new TransferRequest(id, "changed.bin",
-                "application/octet-stream", first.length, "Exports");
+                "application/octet-stream", first.length);
         File root = Files.createTempDirectory("filemind-receipt-changed").toFile();
         File staging = new File(root, "staging");
         AtomicInteger saves = new AtomicInteger();
