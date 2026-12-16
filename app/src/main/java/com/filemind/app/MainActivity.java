@@ -346,7 +346,8 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
-    private void sendBatchTo(BluetoothDevice device, String peerName, List<BatchItem> items) {
+    private void sendBatchTo(BluetoothDevice device, String peerName, List<BatchItem> items,
+                             FolderDirectoryManifest directoryManifest) {
         stopDiscovery();
         final List<UriTransferSource> queue = new ArrayList<>();
         for (BatchItem item : items) {
@@ -362,7 +363,8 @@ public final class MainActivity extends Activity {
         sending = true;
         cancelButton.setEnabled(true);
         progressBar.setProgress(0);
-        progressText.setText("准备通过一个蓝牙连接发送 " + queue.size() + " 个文件…");
+        progressText.setText("准备通过一个蓝牙连接发送 " + queue.size() + " 个文件和 "
+                + (directoryManifest == null ? 0 : directoryManifest.size()) + " 个空目录…");
 
         io.execute(() -> {
             final int[] completed = {0};
@@ -371,7 +373,7 @@ public final class MainActivity extends Activity {
             final int[] currentIndex = {-1};
             final String[] lastError = {""};
             try {
-                client.sendBatch(adapter, device, queue, token, new OutgoingTransferClient.BatchListener() {
+                client.sendBatch(adapter, device, queue, directoryManifest, token, new OutgoingTransferClient.BatchListener() {
                     @Override public void onFileStarted(int index, int count, UriTransferSource source) {
                         currentIndex[0] = index;
                         TransferRequest request = source.request();
@@ -433,9 +435,12 @@ public final class MainActivity extends Activity {
                 senderClient = null;
                 senderToken = null;
                 cancelButton.setEnabled(false);
-                String state = paused ? "已暂停（页面离开前台）" : (cancelled ? "已停止" : "处理完成");
-                progressText.setText("批量发送" + state + "：成功 " + successCount
+                String state = paused ? "已暂停（页面离开前台）" : (cancelled ? "已停止"
+                        : (successCount == 0 && failedCount == 0 && !error.isEmpty() ? "未完成" : "处理完成"));
+                int directoryCount = directoryManifest == null ? 0 : directoryManifest.size();
+                progressText.setText("文件夹任务" + state + "：文件成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
+                        + "，空目录已请求创建 " + directoryCount
                         + (error.isEmpty() ? "" : "\\n最后错误：" + error));
                 showHistory();
             });
