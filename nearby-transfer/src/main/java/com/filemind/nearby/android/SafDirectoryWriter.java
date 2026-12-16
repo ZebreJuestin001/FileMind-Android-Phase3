@@ -123,24 +123,25 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
             int matchingCount = 0;
             try (Cursor cursor = resolver.query(children, CHILD_PROJECTION, null, null, null)) {
                 if (cursor == null) throw new IOException("DESTINATION_CHILD_QUERY_FAILED");
-                {
-                    int idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
-                    int nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
-                    int mimeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
-                    if (idColumn < 0 || nameColumn < 0 || mimeColumn < 0) {
-                        throw new IOException("DESTINATION_PROVIDER_MISSING_COLUMNS");
-                    }
-                    while (cursor.moveToNext()) {
-                        String name = cursor.getString(nameColumn);
-                        if (name == null || !name.equalsIgnoreCase(segment)) continue;
-                        matchingCount++;
-                        String mime = cursor.getString(mimeColumn);
-                        if (!DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                            conflictingFile = true;
-                        } else {
-                            String childId = cursor.getString(idColumn);
-                            matchingDirectory = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
+                int idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+                int nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+                int mimeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
+                if (idColumn < 0 || nameColumn < 0 || mimeColumn < 0) {
+                    throw new IOException("DESTINATION_PROVIDER_MISSING_COLUMNS");
+                }
+                while (cursor.moveToNext()) {
+                    String name = cursor.getString(nameColumn);
+                    if (name == null || !name.equalsIgnoreCase(segment)) continue;
+                    matchingCount++;
+                    String mime = cursor.getString(mimeColumn);
+                    if (!DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        conflictingFile = true;
+                    } else {
+                        String childId = cursor.getString(idColumn);
+                        if (childId == null || childId.trim().isEmpty()) {
+                            throw new IOException("DESTINATION_CHILD_ID_MISSING");
                         }
+                        matchingDirectory = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
                     }
                 }
             } catch (SecurityException e) {
@@ -158,6 +159,9 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
                         DocumentsContract.Document.MIME_TYPE_DIR, segment);
                 if (createdDirectory == null) throw new IOException("DESTINATION_DIRECTORY_CREATE_FAILED");
                 String childId = DocumentsContract.getDocumentId(createdDirectory);
+                if (childId == null || childId.trim().isEmpty()) {
+                    throw new IOException("DESTINATION_DIRECTORY_ID_MISSING");
+                }
                 parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
             } catch (SecurityException e) {
                 throw new IOException("DESTINATION_PERMISSION_REVOKED", e);
@@ -179,7 +183,8 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
         Set<String> names = new HashSet<>();
         String[] projection = {OpenableColumns.DISPLAY_NAME};
         try (Cursor cursor = resolver.query(children, projection, null, null, null)) {
-            if (cursor != null) while (cursor.moveToNext()) {
+            if (cursor == null) throw new IOException("DESTINATION_CHILD_QUERY_FAILED");
+            while (cursor.moveToNext()) {
                 String name = cursor.getString(0);
                 if (name != null) names.add(name.toLowerCase(Locale.ROOT));
             }
