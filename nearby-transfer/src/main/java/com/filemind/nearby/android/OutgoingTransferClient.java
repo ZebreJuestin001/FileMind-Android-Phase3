@@ -97,6 +97,9 @@ public final class OutgoingTransferClient {
                     if (!directoryDecision.accepted) {
                         throw new IOException("FOLDER_DIRECTORIES_REJECTED: " + directoryDecision.reason);
                     }
+                    if (directoryDecision.resumeOffset != directoryManifest.size()) {
+                        throw new IOException("FOLDER_DIRECTORY_COUNT_MISMATCH");
+                    }
                 }
                 for (int i = 0; i < sources.size(); i++) {
                     cancellation.throwIfCancelled();
