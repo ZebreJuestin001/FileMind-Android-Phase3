@@ -38,7 +38,8 @@ public final class SafFolderScanner {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
     };
 
     private SafFolderScanner() {}
@@ -81,8 +82,10 @@ public final class SafFolderScanner {
         final String name;
         final String mimeType;
         final long sizeBytes;
-        Entry(String documentId, String name, String mimeType, long sizeBytes) {
-            this.documentId = documentId; this.name = name; this.mimeType = mimeType; this.sizeBytes = sizeBytes;
+        final long lastModifiedMillis;
+        Entry(String documentId, String name, String mimeType, long sizeBytes, long lastModifiedMillis) {
+            this.documentId = documentId; this.name = name; this.mimeType = mimeType;
+            this.sizeBytes = sizeBytes; this.lastModifiedMillis = Math.max(0L, lastModifiedMillis);
         }
     }
 
@@ -156,7 +159,7 @@ public final class SafFolderScanner {
                 }
                 Uri documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.documentId);
                 UriTransferSource source = UriTransferSource.prepare(context, documentUri,
-                        entry.name, entry.mimeType, entry.sizeBytes);
+                        entry.name, entry.mimeType, entry.sizeBytes, entry.lastModifiedMillis);
                 source = source.withRelativePath(directory.relativePath);
                 TransferRequest request = source.request();
                 sources.add(source);
@@ -196,6 +199,7 @@ public final class SafFolderScanner {
             int nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
             int mimeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
             int sizeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);
+            int modifiedColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
             if (idColumn < 0) throw new IOException("FOLDER_PROVIDER_MISSING_DOCUMENT_ID");
 
             while (cursor.moveToNext()) {
@@ -207,8 +211,10 @@ public final class SafFolderScanner {
                         ? null : cursor.getString(mimeColumn);
                 long size = sizeColumn < 0 || cursor.isNull(sizeColumn)
                         ? -1L : cursor.getLong(sizeColumn);
+                long lastModified = modifiedColumn < 0 || cursor.isNull(modifiedColumn)
+                        ? 0L : Math.max(0L, cursor.getLong(modifiedColumn));
                 if (entries.size() >= MAX_DOCUMENTS) throw new IOException("FOLDER_TOO_MANY_DOCUMENTS");
-                entries.add(new Entry(id, name, mime, size));
+                entries.add(new Entry(id, name, mime, size, lastModified));
             }
         } catch (SecurityException e) {
             throw new IOException("FOLDER_PERMISSION_REVOKED", e);
