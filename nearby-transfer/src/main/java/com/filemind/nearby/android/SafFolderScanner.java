@@ -193,8 +193,30 @@ public final class SafFolderScanner {
 
     private static List<Entry> readChildren(ContentResolver resolver, Uri childrenUri) throws IOException {
         List<Entry> entries = new ArrayList<>();
-        try (Cursor cursor = resolver.query(childrenUri, PROJECTION, null, null, null)) {
-            if (cursor == null) throw new IOException("FOLDER_PROVIDER_RETURNED_NO_CURSOR");
+        final Cursor queried;
+        try {
+            queried = resolver.query(childrenUri, PROJECTION, null, null, null);
+        } catch (IllegalArgumentException unsupportedLastModifiedColumn) {
+            // Some OEM/document providers implement the core SAF columns but reject the optional
+            // last-modified column. Fall back to metadata that has always been required.
+            try {
+                queried = resolver.query(childrenUri, new String[]{
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE
+                }, null, null, null);
+            } catch (SecurityException e) {
+                throw new IOException("FOLDER_PERMISSION_REVOKED", e);
+            } catch (IllegalArgumentException e) {
+                throw new IOException("FOLDER_PROVIDER_QUERY_FAILED", e);
+            }
+        } catch (SecurityException e) {
+            throw new IOException("FOLDER_PERMISSION_REVOKED", e);
+        }
+
+        if (queried == null) throw new IOException("FOLDER_PROVIDER_RETURNED_NO_CURSOR");
+        try (Cursor cursor = queried) {
             int idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
             int nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
             int mimeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
@@ -218,8 +240,6 @@ public final class SafFolderScanner {
             }
         } catch (SecurityException e) {
             throw new IOException("FOLDER_PERMISSION_REVOKED", e);
-        } catch (IllegalArgumentException e) {
-            throw new IOException("FOLDER_PROVIDER_QUERY_FAILED", e);
         }
         return entries;
     }
