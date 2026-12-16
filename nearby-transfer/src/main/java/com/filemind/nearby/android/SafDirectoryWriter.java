@@ -122,7 +122,8 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
             boolean conflictingFile = false;
             int matchingCount = 0;
             try (Cursor cursor = resolver.query(children, CHILD_PROJECTION, null, null, null)) {
-                if (cursor != null) {
+                if (cursor == null) throw new IOException("DESTINATION_CHILD_QUERY_FAILED");
+                {
                     int idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
                     int nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
                     int mimeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
