@@ -30,7 +30,7 @@ public final class UriTransferSource {
     public static UriTransferSource prepare(Context context, Uri uri, String displayName,
                                              String mimeType, long sizeBytes) throws IOException {
         if (uri == null) throw new IOException("NO_FILE_SELECTED");
-        if (sizeBytes < 0) return prepare(context, uri);
+        if (sizeBytes < 0) throw new IOException("FILE_SIZE_UNAVAILABLE: folder provider omitted size metadata");
         ContentResolver resolver = context.getContentResolver();
         String name = displayName == null || displayName.trim().isEmpty()
                 ? "shared_file" : displayName;
