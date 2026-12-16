@@ -195,7 +195,7 @@ public final class TransferHistoryDb extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery(
                 "SELECT task_id,peer_label,source_tree_uri,status,total_files,total_bytes,total_directories," +
                         "empty_directory_count,directories_completed,updated_at FROM folder_tasks " +
-                        "WHERE status IN ('READY','PAUSED','PARTIAL') ORDER BY updated_at DESC LIMIT 20", null)) {
+                        "WHERE status IN ('READY','PAUSED','PARTIAL','CANCELLED') ORDER BY updated_at DESC LIMIT 20", null)) {
             while (c != null && c.moveToNext()) result.add(new FolderTaskSummary(c));
         }
         return Collections.unmodifiableList(result);
