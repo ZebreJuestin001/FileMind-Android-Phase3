@@ -71,5 +71,6 @@ V1.7 adds `SafFolderScanner` for bounded, metadata-only recursive SAF tree scans
 - A stale RUNNING task is converted to PAUSED and its active item to INTERRUPTED on next launch. User action is required to choose the task, revalidate/re-authorize the same SAF tree and reconnect to a visible receiver.
 - Completed items are skipped only when the provider supplies a matching non-zero last-modified timestamp. Providers that omit timestamps cause conservative retransfer using the same transfer ID; the receiver checks the digest after explicit consent before reusing partial data.
 - The task persists empty-directory acknowledgement, so the V3 directory manifest is not repeated once the receiver has confirmed it.
+- After a verified destination save, the receiver writes a compact `.done` receipt containing only transfer ID, size and SHA-256. A retry after a lost final RESULT still requires fresh consent and hash exchange; matching receipts return success without duplicating the destination write. Changed content invalidates the receipt and uses the normal save path.
 - Progress snapshots are throttled to at most one write per MiB or the final byte count; receiver-side fsynced ACK offsets remain the authoritative resume position.
-- Run `./tests/run-core-tests.sh` (50 core tests). Android build is validated by GitHub Actions; physical two-device and OEM SAF testing remains outstanding.
+- Run `./tests/run-core-tests.sh` (52 core tests). Android build is validated by GitHub Actions; physical two-device and OEM SAF testing remains outstanding.
