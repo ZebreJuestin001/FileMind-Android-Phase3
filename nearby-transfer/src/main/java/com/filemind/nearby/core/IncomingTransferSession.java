@@ -121,6 +121,25 @@ public final class IncomingTransferSession {
         }
         TransferMetadata metadata = new TransferMetadata(request.transferId, request.fileName,
                 request.mimeType, request.sizeBytes, suppliedHash, request.relativePath);
+        File completedReceipt = new File(stagingDirectory, request.transferId + ".done");
+        if (matchesCompletionReceipt(completedReceipt, metadata)) {
+            // The receiver may have saved the destination just before the sender lost the final
+            // RESULT frame. After fresh consent and hash exchange, acknowledge the same transfer
+            // ID without writing a duplicate destination file.
+            safeDelete(part);
+            safeDelete(sidecar);
+            TransferProtocol.writeResumeDecision(out, true, metadata.sizeBytes, "ALREADY_COMPLETED");
+            String declaredHash;
+            try { declaredHash = TransferProtocol.readComplete(in); }
+            catch (TransferProtocol.RemoteCancelledException e) { throw e; }
+            if (!metadata.sha256.equalsIgnoreCase(declaredHash)) {
+                TransferProtocol.writeResult(out, false, "SENDER_HASH_MISMATCH");
+                return Outcome.CHECKSUM_FAILED;
+            }
+            TransferProtocol.writeResult(out, true, "ALREADY_COMPLETED");
+            return Outcome.COMPLETED;
+        }
+        if (completedReceipt.exists()) safeDelete(completedReceipt);
         boolean reusable = matches(sidecar, metadata) && part.isFile() && part.length() <= metadata.sizeBytes;
         if (!reusable) { safeDelete(part); safeDelete(sidecar); }
         long offset = reusable ? part.length() : 0;
@@ -188,6 +207,10 @@ public final class IncomingTransferSession {
         try {
             destination.saveVerifiedFile(part, metadata.fileName, metadata.mimeType,
                     cancellation, metadata.relativePath);
+            // A tiny receipt closes the ambiguous-commit window where the receiver saved the
+            // file but the sender disconnected before recording the final success response.
+            try { writeCompletionReceipt(completedReceipt, metadata); }
+            catch (IOException ignored) { /* Successful destination save still takes precedence. */ }
             TransferProtocol.writeResult(out, true, "OK");
             safeDelete(part); safeDelete(sidecar);
             return Outcome.COMPLETED;
@@ -217,6 +240,33 @@ public final class IncomingTransferSession {
                     && request.relativePath.equals(p.getProperty("path", ""))
                     && (p.getProperty("mime") == null || request.mimeType.equals(p.getProperty("mime")));
         } catch (Exception ignored) { return false; }
+    }
+
+    private static boolean matchesCompletionReceipt(File receipt, TransferMetadata metadata) {
+        if (!receipt.isFile()) return false;
+        Properties p = new Properties();
+        try (java.io.FileInputStream in = new java.io.FileInputStream(receipt)) {
+            p.load(in);
+            return metadata.transferId.equals(p.getProperty("id"))
+                    && metadata.sha256.equals(p.getProperty("sha256"))
+                    && Long.toString(metadata.sizeBytes).equals(p.getProperty("size"));
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static void writeCompletionReceipt(File receipt, TransferMetadata metadata) throws IOException {
+        Properties p = new Properties();
+        p.setProperty("id", metadata.transferId);
+        p.setProperty("sha256", metadata.sha256);
+        p.setProperty("size", Long.toString(metadata.sizeBytes));
+        File temp = new File(receipt.getParentFile(), receipt.getName() + ".tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) {
+            p.store(out, "FileMind completed transfer receipt");
+            out.getFD().sync();
+        }
+        if (!temp.renameTo(receipt)) {
+            safeDelete(receipt);
+            if (!temp.renameTo(receipt)) throw new IOException("COMPLETION_RECEIPT_COMMIT_FAILED");
+        }
     }
 
     private static boolean matches(File sidecar, TransferMetadata m) {
