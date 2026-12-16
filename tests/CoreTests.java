@@ -18,6 +18,12 @@ public final class CoreTests {
         testRelativePathNormalization();
         testRelativePathRejectsTraversalAndAbsolute();
         testRelativePathEnforcesDepthAndLengthLimits();
+        testFolderDirectoryManifestNormalizesAndOrders();
+        testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths();
+        testFolderDirectoryManifestEnforcesBounds();
+        testFolderDirectoryManifestProtocolRoundTrip();
+        testFolderDirectoryManifestDecisionRoundTrip();
+        testLegacyDestinationWriterRejectsDirectoryManifest();
         testProtocolV1RequestCompatibility();
         testProtocolV2FolderRequestRoundTrip();
         testFolderPathReachesDestinationWriter();
@@ -44,7 +50,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 35/35 core tests");
+        System.out.println("PASS 41/41 core tests");
     }
 
     private static void testTransferBatchSummaryAndOrder() {
@@ -155,6 +161,106 @@ public final class CoreTests {
         try { TransferMetadata.sanitizeRelativePath(tooLong); }
         catch (IllegalArgumentException expected) { lengthRejected = "RELATIVE_PATH_TOO_LONG".equals(expected.getMessage()); }
         check(lengthRejected, "relative path total length is bounded");
+    }
+
+    private static void testFolderDirectoryManifestNormalizesAndOrders() {
+        FolderDirectoryManifest manifest = new FolderDirectoryManifest(Arrays.asList(
+                "Z/Empty", "A/B", "Z", "A"));
+        check(manifest.size() == 4, "directory manifest retains every empty directory path");
+        check(manifest.paths().get(0).equals("A") && manifest.paths().get(1).equals("Z"),
+                "directory manifest orders parent-level paths first");
+        check(manifest.paths().get(2).equals("A/B") && manifest.paths().get(3).equals("Z/Empty"),
+                "directory manifest orders nested paths deterministically");
+        boolean immutable = false;
+        try { manifest.paths().add("mutate"); }
+        catch (UnsupportedOperationException expected) { immutable = true; }
+        check(immutable, "directory manifest path list is immutable");
+    }
+
+    private static void testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths() {
+        String[] invalid = {"../escape", "/absolute", "A//B", "A/./B", "A/../B"};
+        for (String path : invalid) {
+            boolean rejected = false;
+            try { new FolderDirectoryManifest(Arrays.asList(path)); }
+            catch (IllegalArgumentException expected) { rejected = true; }
+            check(rejected, "directory manifest rejects unsafe path: " + path);
+        }
+        boolean duplicateRejected = false;
+        try { new FolderDirectoryManifest(Arrays.asList("Photos/Empty", "photos/empty")); }
+        catch (IllegalArgumentException expected) {
+            duplicateRejected = "DIRECTORY_MANIFEST_DUPLICATE_PATH".equals(expected.getMessage());
+        }
+        check(duplicateRejected, "case-insensitive duplicate directory paths are rejected");
+    }
+
+    private static void testFolderDirectoryManifestEnforcesBounds() {
+        java.util.List<String> tooMany = new java.util.ArrayList<>();
+        for (int i = 0; i <= FolderDirectoryManifest.MAX_DIRECTORIES; i++) tooMany.add("dir-" + i);
+        boolean countRejected = false;
+        try { new FolderDirectoryManifest(tooMany); }
+        catch (IllegalArgumentException expected) {
+            countRejected = "DIRECTORY_MANIFEST_TOO_MANY".equals(expected.getMessage());
+        }
+        check(countRejected, "directory manifest count is bounded");
+
+        java.util.List<String> tooLarge = new java.util.ArrayList<>();
+        for (int i = 0; i < 35; i++) {
+            String first = ("d" + i + "x".repeat(158));
+            String segment = "x".repeat(160);
+            tooLarge.add(first + "/" + segment + "/" + segment + "/" + segment + "/" + segment + "/" + segment);
+        }
+        boolean sizeRejected = false;
+        try { new FolderDirectoryManifest(tooLarge); }
+        catch (IllegalArgumentException expected) {
+            sizeRejected = "DIRECTORY_MANIFEST_TOO_LARGE".equals(expected.getMessage());
+        }
+        check(sizeRejected, "directory manifest aggregate path length is bounded");
+    }
+
+    private static void testFolderDirectoryManifestProtocolRoundTrip() throws Exception {
+        FolderDirectoryManifest manifest = new FolderDirectoryManifest(Arrays.asList("Projects/Empty", "Archive"));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        TransferProtocol.writeFolderDirectoryManifest(new DataOutputStream(bytes), manifest);
+        DataInputStream header = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+        check(header.readInt() == TransferProtocol.MAGIC, "directory manifest shares protocol magic");
+        check(header.readUnsignedShort() == TransferProtocol.FOLDER_MANIFEST_VERSION,
+                "directory manifest uses V3 control frame");
+        check(header.readUnsignedByte() == 10, "directory manifest uses dedicated control frame type");
+        TransferProtocol.IncomingFrame frame = TransferProtocol.readIncomingFrame(
+                new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())));
+        check(frame.isDirectoryManifest(), "incoming frame identifies directory manifest");
+        check(frame.request == null, "directory manifest does not masquerade as a file request");
+        check(frame.directoryManifest.size() == 2, "directory manifest frame preserves all paths");
+        check(frame.directoryManifest.paths().get(0).equals("Archive"),
+                "decoded manifest preserves deterministic parent-first order");
+    }
+
+    private static void testFolderDirectoryManifestDecisionRoundTrip() throws Exception {
+        ByteArrayOutputStream acceptedBytes = new ByteArrayOutputStream();
+        TransferProtocol.writeFolderDirectoryManifestResult(new DataOutputStream(acceptedBytes), true, "OK");
+        TransferProtocol.Decision accepted = TransferProtocol.readFolderDirectoryManifestResult(
+                new DataInputStream(new ByteArrayInputStream(acceptedBytes.toByteArray())));
+        check(accepted.accepted && "OK".equals(accepted.reason),
+                "directory manifest explicit approval result round-trips");
+
+        ByteArrayOutputStream rejectedBytes = new ByteArrayOutputStream();
+        TransferProtocol.writeFolderDirectoryManifestResult(new DataOutputStream(rejectedBytes), false, "DECLINED");
+        TransferProtocol.Decision rejected = TransferProtocol.readFolderDirectoryManifestResult(
+                new DataInputStream(new ByteArrayInputStream(rejectedBytes.toByteArray())));
+        check(!rejected.accepted && "DECLINED".equals(rejected.reason),
+                "directory manifest rejection result round-trips");
+    }
+
+    private static void testLegacyDestinationWriterRejectsDirectoryManifest() throws Exception {
+        IncomingTransferSession.DestinationWriter legacy = (staged, name, mime, token) -> {};
+        boolean rejected = false;
+        try {
+            legacy.createDirectories(new FolderDirectoryManifest(Arrays.asList("Empty/Subfolder")),
+                    new CancellationToken());
+        } catch (IOException expected) {
+            rejected = "DESTINATION_DIRECTORY_MANIFEST_NOT_SUPPORTED".equals(expected.getMessage());
+        }
+        check(rejected, "legacy destination writers fail closed for directory manifests");
     }
 
     private static void testProtocolV1RequestCompatibility() throws Exception {
