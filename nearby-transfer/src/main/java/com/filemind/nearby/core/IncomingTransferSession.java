@@ -26,6 +26,14 @@ public final class IncomingTransferSession {
             }
             saveVerifiedFile(stagedFile, fileName, mimeType, cancellation);
         }
+
+        /** Directory manifests are opt-in; old writers fail closed rather than flattening paths. */
+        default void createDirectories(FolderDirectoryManifest manifest,
+                                       CancellationToken cancellation) throws IOException {
+            if (manifest != null && !manifest.isEmpty()) {
+                throw new IOException("DESTINATION_DIRECTORY_MANIFEST_NOT_SUPPORTED");
+            }
+        }
     }
     public interface ProgressListener { void onProgress(long transferred, long total); }
 
