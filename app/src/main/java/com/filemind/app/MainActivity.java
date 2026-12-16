@@ -387,8 +387,13 @@ public final class MainActivity extends Activity {
             final int[] processed = {0};
             final int[] currentIndex = {-1};
             final String[] lastError = {""};
+            final int[] directoriesConfirmed = {0};
             try {
                 client.sendBatch(adapter, device, queue, directoryManifest, token, new OutgoingTransferClient.BatchListener() {
+                    @Override public void onDirectoryManifestFinished(int requested, int completed,
+                                                                       String resultCode, String message) {
+                        if ("COMPLETED".equals(resultCode)) directoriesConfirmed[0] = completed;
+                    }
                     @Override public void onFileStarted(int index, int count, UriTransferSource source) {
                         currentIndex[0] = index;
                         TransferRequest request = source.request();
@@ -445,6 +450,7 @@ public final class MainActivity extends Activity {
             final boolean paused = backgroundPause;
             final boolean cancelled = batchCancelRequested || explicitSendCancel;
             final String error = lastError[0];
+            final int confirmedDirectories = directoriesConfirmed[0];
             main.post(() -> {
                 sending = false;
                 senderClient = null;
@@ -455,7 +461,7 @@ public final class MainActivity extends Activity {
                 int directoryCount = directoryManifest == null ? 0 : directoryManifest.size();
                 progressText.setText("文件夹任务" + state + "：文件成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
-                        + "，空目录已确认创建 " + directoryCount
+                        + "，空目录已确认创建 " + confirmedDirectories
                         + (error.isEmpty() ? "" : "\n最后错误：" + error));
                 showHistory();
             });
