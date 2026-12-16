@@ -136,6 +136,7 @@ public final class IncomingTransferSession {
                 TransferProtocol.writeResult(out, false, "SENDER_HASH_MISMATCH");
                 return Outcome.CHECKSUM_FAILED;
             }
+            checkCancellation(cancellation, part, sidecar);
             TransferProtocol.writeResult(out, true, "ALREADY_COMPLETED");
             return Outcome.COMPLETED;
         }
