@@ -70,7 +70,7 @@ public final class OutgoingTransferSession {
             hash = TransferDigest.sha256(digestSource, cancellation, request.sizeBytes);
         }
         TransferMetadata metadata = new TransferMetadata(request.transferId, request.fileName,
-                request.mimeType, request.sizeBytes, hash);
+                request.mimeType, request.sizeBytes, hash, request.relativePath);
         TransferProtocol.writeHash(out, hash);
         TransferProtocol.Decision decision = TransferProtocol.readResumeDecision(in, metadata.sizeBytes);
         if (!decision.accepted) throw new TransferRejectedException(decision.reason);

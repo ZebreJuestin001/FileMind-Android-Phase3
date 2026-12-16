@@ -287,7 +287,7 @@ public final class MainActivity extends Activity {
             for (UriTransferSource source : selectedSources) {
                 TransferRequest request = source.request();
                 requests.add(request);
-                String resumeId = history.findInterruptedTransferId(request.fileName, request.sizeBytes, displayName);
+                String resumeId = history.findInterruptedTransferId(request.displayPath(), request.sizeBytes, displayName);
                 if (resumeId != null && !usedResumeIds.add(resumeId)) resumeId = null;
                 items.add(new BatchItem(source, resumeId));
             }
@@ -305,7 +305,7 @@ public final class MainActivity extends Activity {
         int previewCount = Math.min(5, plan.size());
         for (int i = 0; i < previewCount; i++) {
             TransferRequest request = plan.get(i);
-            message.append(i + 1).append(". ").append(request.fileName)
+            message.append(i + 1).append(". ").append(request.displayPath())
                     .append(" · ").append(formatBytes(request.sizeBytes)).append("\n");
         }
         if (plan.size() > previewCount) message.append("以及另外 ").append(plan.size() - previewCount).append(" 个文件…\n");
@@ -353,7 +353,7 @@ public final class MainActivity extends Activity {
                         main.post(() -> {
                             progressBar.setProgress(0);
                             progressText.setText("文件 " + (index + 1) + "/" + count
-                                    + " · 等待接收方确认：" + request.fileName);
+                                    + " · 等待接收方确认：" + request.displayPath());
                         });
                     }
 
@@ -370,7 +370,7 @@ public final class MainActivity extends Activity {
                     @Override public void onFileFinished(int index, int count, UriTransferSource source,
                                                          String resultCode, String message) {
                         TransferRequest request = source.request();
-                        history.add(request.transferId, "OUT", peerName, request.fileName,
+                        history.add(request.transferId, "OUT", peerName, request.displayPath(),
                                 request.sizeBytes, null, resultCode, null);
                         if ("COMPLETED".equals(resultCode)) completed[0]++; else failed[0]++;
                         processed[0] = index + 1;
@@ -389,7 +389,7 @@ public final class MainActivity extends Activity {
                 int failedIndex = currentIndex[0];
                 if (failedIndex >= 0 && failedIndex < queue.size()) {
                     TransferRequest request = queue.get(failedIndex).request();
-                    history.add(request.transferId, "OUT", peerName, request.fileName,
+                    history.add(request.transferId, "OUT", peerName, request.displayPath(),
                             request.sizeBytes, null, result, null);
                     failed[0]++;
                     processed[0] = failedIndex + 1;
@@ -435,7 +435,9 @@ public final class MainActivity extends Activity {
             if (decision.isResolved() || isFinishing() || isDestroyed()) { decision.reject(); return; }
             AlertDialog dialog = new AlertDialog.Builder(this)
                     .setTitle("收到文件请求")
-                    .setMessage("来自：" + incomingPeer + "\n文件：" + request.fileName + "\n类型：" + request.mimeType
+                    .setMessage("来自：" + incomingPeer + "\n文件：" + request.fileName
+                            + (request.relativePath.isEmpty() ? "" : "\n相对文件夹：" + request.relativePath)
+                            + "\n类型：" + request.mimeType
                             + "\n大小：" + formatBytes(request.sizeBytes)
                             + (resumeOffset > 0 ? "\n可续传：" + formatBytes(resumeOffset) : "")
                             + "\n\n只有点击同意才会接收文件内容。")
@@ -459,7 +461,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onSessionFinished(String resultCode) {
                 TransferRequest req = incomingRequest;
-                if (req != null) history.add(req.transferId, "IN", incomingPeer, req.fileName,
+                if (req != null) history.add(req.transferId, "IN", incomingPeer, req.displayPath(),
                         req.sizeBytes, null, resultCode, "");
                 incomingRequest = null;
                 main.post(() -> {
@@ -622,7 +624,7 @@ public final class MainActivity extends Activity {
                         selectedSources.addAll(result.sources);
                         selectedFileText.setText("文件夹扫描完成 · " + result.batch.size() + " 个文件 · 总计 "
                                 + formatBytes(result.batch.totalBytes()) + " · 目录 " + result.directoriesVisited);
-                        progressText.setText("已生成扁平化文件清单（文件名包含原目录层级）；尚未读取文件内容。点击搜索附近设备。");
+                        progressText.setText("文件夹清单已准备；接收端将恢复原始子文件夹结构。尚未读取文件内容。点击搜索附近设备。");
                     });
                 } catch (Exception e) {
                     main.post(() -> {

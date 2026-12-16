@@ -6,7 +6,7 @@
 - compileSdk: 35
 - minSdk: 24
 - targetSdk: 35
-- App version: 1.7.0 (versionCode 7)
+- App version: 1.8.0 (versionCode 8)
 
 Run `gradle :app:assembleDebug`. The CI workflow runs the same command on GitHub-hosted Ubuntu with Android SDK Platform 35 and publishes `app-debug.apk` as the `filemind-debug-apk` artifact.
 
@@ -49,3 +49,12 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 - Relative paths are flattened into safe filenames; duplicate names are resolved case-insensitively. The receiving side still writes into the user-selected destination root; native folder recreation is not part of this increment.
 - Folder files use the existing one-RFCOMM-connection batch sender and remain subject to separate receiver approval.
 - Core regression tests: 27.
+
+## V1.8 folder structure restoration
+
+- Folder requests carry a validated relative path using protocol V2. Ordinary single-file and manually selected batch items continue to use the original V1 request frame.
+- V1.8 receivers accept V1 and V2 requests. A V1.8 sender's folder-path transfer requires a V1.8 receiver; V1.7 receivers can still receive ordinary V1 single-file/batch transfers.
+- The SAF destination writer recreates nested directories only below the user-selected destination tree URI. It reuses an unambiguous existing directory, rejects file/directory name conflicts, and uses collision-safe names per destination folder.
+- Resume sidecars include the relative path; partial bytes from a different destination path are never reused.
+- Relative paths reject absolute paths, drive prefixes, empty components, dot/dot-dot traversal, more than 16 components, or more than 1,024 characters.
+- Core regression tests: 35.

@@ -47,26 +47,41 @@ public final class TransferProtocol {
         }
     }
 
+    public static final int FOLDER_PATH_VERSION = 2;
+
     public static void writeRequest(DataOutputStream out, TransferMetadata m) throws IOException {
-        writeRequest(out, new TransferRequest(m.transferId, m.fileName, m.mimeType, m.sizeBytes));
+        writeRequest(out, new TransferRequest(m.transferId, m.fileName, m.mimeType,
+                m.sizeBytes, m.relativePath));
     }
 
-    /** Sends only user-visible offer metadata. No source bytes or digest are accessed here. */
+    /**
+     * V1 remains byte-for-byte unchanged for ordinary files. Folder entries use V2 to carry
+     * a bounded relative directory path; V1.8 receivers accept both versions.
+     */
     public static void writeRequest(DataOutputStream out, TransferRequest request) throws IOException {
+        int version = request.relativePath.isEmpty() ? VERSION : FOLDER_PATH_VERSION;
         synchronized (out) {
-            out.writeInt(MAGIC); out.writeShort(VERSION); out.writeByte(TYPE_REQUEST);
+            out.writeInt(MAGIC); out.writeShort(version); out.writeByte(TYPE_REQUEST);
             out.writeUTF(request.transferId); out.writeUTF(request.fileName); out.writeUTF(request.mimeType);
-            out.writeLong(request.sizeBytes); out.flush();
+            out.writeLong(request.sizeBytes);
+            if (version == FOLDER_PATH_VERSION) out.writeUTF(request.relativePath);
+            out.flush();
         }
     }
 
     public static TransferRequest readRequest(DataInputStream in) throws IOException {
         int magic = in.readInt(); int version = in.readUnsignedShort(); int type = in.readUnsignedByte();
         if (magic != MAGIC) throw new IOException("BAD_MAGIC");
-        if (version != VERSION) throw new IOException("UNSUPPORTED_VERSION");
+        if (version != VERSION && version != FOLDER_PATH_VERSION) throw new IOException("UNSUPPORTED_VERSION");
         if (type != TYPE_REQUEST) throw new IOException("EXPECTED_REQUEST");
-        try { return new TransferRequest(in.readUTF(), in.readUTF(), in.readUTF(), in.readLong()); }
-        catch (IllegalArgumentException e) { throw new IOException("INVALID_REQUEST", e); }
+        try {
+            String id = in.readUTF();
+            String name = in.readUTF();
+            String mime = in.readUTF();
+            long size = in.readLong();
+            String relativePath = version == FOLDER_PATH_VERSION ? in.readUTF() : "";
+            return new TransferRequest(id, name, mime, size, relativePath);
+        } catch (IllegalArgumentException e) { throw new IOException("INVALID_REQUEST", e); }
     }
 
     /** Receiver's explicit UI decision. A false result ends the session before hash or file bytes are sent. */

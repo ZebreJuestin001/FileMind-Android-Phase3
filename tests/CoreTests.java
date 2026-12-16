@@ -15,6 +15,14 @@ public final class CoreTests {
         testFolderNamesPreserveRelativePath();
         testFolderNamesAvoidCaseInsensitiveCollisions();
         testFolderNamesSanitizeTraversalAndStayBounded();
+        testRelativePathNormalization();
+        testRelativePathRejectsTraversalAndAbsolute();
+        testRelativePathEnforcesDepthAndLengthLimits();
+        testProtocolV1RequestCompatibility();
+        testProtocolV2FolderRequestRoundTrip();
+        testFolderPathReachesDestinationWriter();
+        testFolderPathMismatchDoesNotReusePartial();
+        testLegacyDestinationWriterRejectsFolderPaths();
         testSenderHonorsCancellationBeforeRequest();
         testMultipleFileSessionsShareConnection();
         testRejectedBatchItemDoesNotBlockNextSession();
@@ -36,7 +44,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 27/27 core tests");
+        System.out.println("PASS 35/35 core tests");
     }
 
     private static void testTransferBatchSummaryAndOrder() {
@@ -108,6 +116,160 @@ public final class CoreTests {
         check(duplicate.length() <= 180, "collision suffix respects 180 character limit");
         check(!first.equals(duplicate), "long duplicate filename still receives unique suffix");
         check(FolderTransferNames.MAX_DEPTH == 16, "folder scanner depth limit is explicit");
+    }
+
+    private static void testRelativePathNormalization() {
+        String windowsStyle = "Photos" + ((char) 92) + "2026/Trips";
+        check("Photos/2026/Trips".equals(TransferMetadata.sanitizeRelativePath(windowsStyle)),
+                "relative path separators are normalized");
+        check("".equals(TransferMetadata.sanitizeRelativePath(null)),
+                "missing relative path remains an ordinary single file");
+        check("".equals(TransferMetadata.sanitizeRelativePath("   ")),
+                "blank relative path remains an ordinary single file");
+    }
+
+    private static void testRelativePathRejectsTraversalAndAbsolute() {
+        String[] invalid = {
+                "../escape", "Photos/../../escape", "/absolute/path", "\\\\server\\share",
+                "C:/Windows/System32", "Photos//2026", "Photos/", "Photos/./2026"
+        };
+        for (String path : invalid) {
+            boolean rejected = false;
+            try { TransferMetadata.sanitizeRelativePath(path); }
+            catch (IllegalArgumentException expected) { rejected = true; }
+            check(rejected, "unsafe relative path rejected: " + path);
+        }
+    }
+
+    private static void testRelativePathEnforcesDepthAndLengthLimits() {
+        String tooDeep = String.join("/", java.util.Collections.nCopies(
+                TransferMetadata.MAX_RELATIVE_PATH_DEPTH + 1, "d"));
+        boolean depthRejected = false;
+        try { TransferMetadata.sanitizeRelativePath(tooDeep); }
+        catch (IllegalArgumentException expected) { depthRejected = "RELATIVE_PATH_TOO_DEEP".equals(expected.getMessage()); }
+        check(depthRejected, "relative path depth is bounded");
+
+        String longSegment = "x".repeat(180);
+        String tooLong = String.join("/", java.util.Collections.nCopies(6, longSegment));
+        boolean lengthRejected = false;
+        try { TransferMetadata.sanitizeRelativePath(tooLong); }
+        catch (IllegalArgumentException expected) { lengthRejected = "RELATIVE_PATH_TOO_LONG".equals(expected.getMessage()); }
+        check(lengthRejected, "relative path total length is bounded");
+    }
+
+    private static void testProtocolV1RequestCompatibility() throws Exception {
+        TransferRequest request = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "ordinary.txt", "text/plain", 12);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        TransferProtocol.writeRequest(new DataOutputStream(bytes), request);
+        DataInputStream header = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+        check(header.readInt() == TransferProtocol.MAGIC, "legacy request magic unchanged");
+        check(header.readUnsignedShort() == TransferProtocol.VERSION, "single-file request still uses V1");
+        check(header.readUnsignedByte() == 1, "legacy request frame type unchanged");
+        TransferRequest decoded = TransferProtocol.readRequest(
+                new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())));
+        check(decoded.relativePath.isEmpty(), "V1 request decodes with an empty relative path");
+        check("ordinary.txt".equals(decoded.fileName), "V1 filename remains unchanged");
+    }
+
+    private static void testProtocolV2FolderRequestRoundTrip() throws Exception {
+        TransferRequest request = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "image.jpg", "image/jpeg", 128, "Photos/2026/Trips");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        TransferProtocol.writeRequest(new DataOutputStream(bytes), request);
+        DataInputStream header = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+        header.readInt();
+        check(header.readUnsignedShort() == TransferProtocol.FOLDER_PATH_VERSION,
+                "folder request uses V2 protocol frame");
+        TransferRequest decoded = TransferProtocol.readRequest(
+                new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())));
+        check("Photos/2026/Trips".equals(decoded.relativePath), "V2 request preserves relative directory path");
+        check("image.jpg".equals(decoded.fileName), "V2 request preserves original leaf filename");
+        check("Photos/2026/Trips/image.jpg".equals(decoded.displayPath()),
+                "V2 request exposes the complete relative display path");
+    }
+
+    private static void testFolderPathReachesDestinationWriter() throws Exception {
+        byte[] payload = "nested folder payload".getBytes("UTF-8");
+        TransferRequest request = new TransferRequest(java.util.UUID.randomUUID().toString(),
+                "image.jpg", "image/jpeg", payload.length, "Photos/2026");
+        PipedInputStream receiverInput = new PipedInputStream(64 * 1024);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(64 * 1024);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        File root = Files.createTempDirectory("filemind-folder-restore").toFile();
+        String[] receivedPath = {null};
+        Throwable[] receiverError = {null};
+        Thread receiver = new Thread(() -> {
+            try {
+                IncomingTransferSession session = new IncomingTransferSession(new File(root, "staging"), 0);
+                session.receive(new DataInputStream(receiverInput), new DataOutputStream(receiverOutput),
+                        (r, offset, token) -> true,
+                        new IncomingTransferSession.DestinationWriter() {
+                            @Override public void saveVerifiedFile(File staged, String name, String mime,
+                                                                   CancellationToken token) throws IOException {
+                                throw new IOException("PATH_AWARE_WRITER_OVERLOAD_REQUIRED");
+                            }
+                            @Override public void saveVerifiedFile(File staged, String name, String mime,
+                                                                   CancellationToken token, String relativePath) throws IOException {
+                                receivedPath[0] = relativePath;
+                                Files.copy(staged.toPath(), new File(root, name).toPath());
+                            }
+                        }, new CancellationToken(), null);
+            } catch (Throwable t) { receiverError[0] = t; }
+        }, "filemind-folder-restore-test");
+        receiver.start();
+        new OutgoingTransferSession().send(request, () -> new ByteArrayInputStream(payload),
+                new DataInputStream(senderInput), new DataOutputStream(senderOutput),
+                new CancellationToken(), null);
+        senderOutput.close();
+        receiver.join(5000);
+        check(!receiver.isAlive(), "folder path receiver session completes");
+        if (receiverError[0] != null) throw new AssertionError("folder path receiver failed", receiverError[0]);
+        check("Photos/2026".equals(receivedPath[0]), "validated relative path reaches destination writer");
+        check(Arrays.equals(payload, Files.readAllBytes(new File(root, "image.jpg").toPath())),
+                "folder transfer payload is saved unchanged");
+    }
+
+    private static void testFolderPathMismatchDoesNotReusePartial() throws Exception {
+        File staging = Files.createTempDirectory("filemind-folder-resume-path").toFile();
+        String id = java.util.UUID.randomUUID().toString();
+        TransferRequest request = new TransferRequest(id, "image.jpg", "image/jpeg", 10, "Photos/New");
+        File part = new File(staging, id + ".part");
+        File sidecar = new File(staging, id + ".properties");
+        Files.write(part.toPath(), new byte[]{1, 2, 3});
+        java.util.Properties properties = new java.util.Properties();
+        properties.setProperty("id", id);
+        properties.setProperty("size", "10");
+        properties.setProperty("name", "image.jpg");
+        properties.setProperty("mime", "image/jpeg");
+        properties.setProperty("path", "Photos/Old");
+        try (FileOutputStream out = new FileOutputStream(sidecar)) {
+            properties.store(out, "test old folder path");
+        }
+        long[] offeredOffset = {-1};
+        ByteArrayOutputStream response = new ByteArrayOutputStream();
+        IncomingTransferSession session = new IncomingTransferSession(staging, 0);
+        IncomingTransferSession.Outcome outcome = session.receive(request,
+                new DataInputStream(new ByteArrayInputStream(new byte[0])),
+                new DataOutputStream(response),
+                (r, offset, token) -> { offeredOffset[0] = offset; return false; },
+                (staged, name, mime, token) -> {}, new CancellationToken(), null);
+        check(outcome == IncomingTransferSession.Outcome.REJECTED, "resume-path mismatch test is rejected cleanly");
+        check(offeredOffset[0] == 0, "partial data from a different relative path is never offered for resume");
+        check(part.isFile(), "a declined mismatched partial is retained until normal expiry or explicit cleanup");
+    }
+
+    private static void testLegacyDestinationWriterRejectsFolderPaths() throws Exception {
+        IncomingTransferSession.DestinationWriter legacy = (staged, name, mime, token) -> {};
+        boolean rejected = false;
+        try {
+            legacy.saveVerifiedFile(new File("unused"), "image.jpg", "image/jpeg",
+                    new CancellationToken(), "Photos/2026");
+        } catch (IOException expected) {
+            rejected = "DESTINATION_PATH_NOT_SUPPORTED".equals(expected.getMessage());
+        }
+        check(rejected, "legacy destination writers fail closed instead of silently flattening folder paths");
     }
 
     private static void testSenderHonorsCancellationBeforeRequest() throws Exception {

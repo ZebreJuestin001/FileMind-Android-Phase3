@@ -1,4 +1,4 @@
-# Nearby Transfer Engine P1.7
+# Nearby Transfer Engine P1.8
 
 Reusable Android Java library for FileMind Bluetooth Classic file transfer.
 
@@ -46,3 +46,11 @@ Run `./tests/run-core-tests.sh` (27 core tests). Android Gradle build and APK ar
 V1.6.1: the sender cancellation token is active before RFCOMM connect and is checked again after connect, so cancellation/backgrounding during pairing cannot start a file transfer afterward.
 
 V1.7 adds `SafFolderScanner` for bounded, metadata-only recursive SAF tree scans. It limits the manifest to 100 files, 16 levels, 500 directories and 5,000 entries; flattened filenames preserve the relative path and resolve case-insensitive collisions. File streams remain unopened until the receiver approves each item.
+
+## V1.8 folder structure restoration
+
+- Requests without a relative path retain the original V1 wire format. Folder entries use V2 and carry a validated relative directory path in the pre-consent request metadata; no absolute source path, file bytes or digest is sent.
+- The receiver decodes both V1 and V2. Folder-path sending requires V1.8 on the receiving device; ordinary V1 single-file and manually selected batch transfers remain compatible with V1.7 receivers.
+- SafDirectoryWriter creates or reuses relative directories only beneath the user's selected SAF tree. It rejects traversal, absolute paths, ambiguous directory matches and file/directory conflicts.
+- The resume sidecar binds the partial transfer to its relative directory path as well as the file ID, name, size, MIME type and digest.
+- Run ./tests/run-core-tests.sh (35 core tests).
