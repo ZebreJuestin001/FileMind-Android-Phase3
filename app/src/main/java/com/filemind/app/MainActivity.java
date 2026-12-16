@@ -288,6 +288,7 @@ public final class MainActivity extends Activity {
 
     private void confirmSend(BluetoothDevice device, String displayName) {
         final TransferBatch plan;
+        final FolderDirectoryManifest directoryManifest = selectedFolderManifest;
         final List<BatchItem> items = new ArrayList<>();
         try {
             List<TransferRequest> requests = new ArrayList<>();
@@ -299,33 +300,49 @@ public final class MainActivity extends Activity {
                 if (resumeId != null && !usedResumeIds.add(resumeId)) resumeId = null;
                 items.add(new BatchItem(source, resumeId));
             }
-            plan = new TransferBatch(requests);
+            plan = requests.isEmpty() ? null : new TransferBatch(requests);
+            if (plan == null && (directoryManifest == null || directoryManifest.isEmpty())) {
+                throw new IllegalArgumentException("FOLDER_HAS_NO_TRANSFERABLE_CONTENT");
+            }
         } catch (RuntimeException e) {
-            toast("批量文件列表无效：" + safeMessage(e));
+            toast("文件夹清单无效：" + safeMessage(e));
             return;
         }
 
+        int fileCount = plan == null ? 0 : plan.size();
+        long totalBytes = plan == null ? 0L : plan.totalBytes();
         StringBuilder message = new StringBuilder();
         message.append("目标设备：").append(displayName)
-                .append("\n文件数量：").append(plan.size())
-                .append("\n总大小：").append(formatBytes(plan.totalBytes()))
+                .append("\n文件数量：").append(fileCount)
+                .append("\n空目录数量：").append(directoryManifest == null ? 0 : directoryManifest.size())
+                .append("\n总大小：").append(formatBytes(totalBytes))
                 .append("\n\n");
-        int previewCount = Math.min(5, plan.size());
+        int previewCount = Math.min(5, fileCount);
         for (int i = 0; i < previewCount; i++) {
             TransferRequest request = plan.get(i);
-            message.append(i + 1).append(". ").append(request.displayPath())
+            message.append("[文件] ").append(request.displayPath())
                     .append(" · ").append(formatBytes(request.sizeBytes)).append("\n");
         }
-        if (plan.size() > previewCount) message.append("以及另外 ").append(plan.size() - previewCount).append(" 个文件…\n");
-        message.append("\n所有文件通过同一蓝牙连接顺序传输，并由接收方逐个确认。")
-                .append("\n只有接收方同意后，才会读取对应文件内容。")
+        if (fileCount > previewCount) {
+            message.append("以及另外 ").append(fileCount - previewCount).append(" 个文件…\n");
+        }
+        int directoryPreview = Math.min(5, directoryManifest == null ? 0 : directoryManifest.size());
+        for (int i = 0; i < directoryPreview; i++) {
+            message.append("[空目录] ").append(directoryManifest.paths().get(i)).append("\n");
+        }
+        if (directoryManifest != null && directoryManifest.size() > directoryPreview) {
+            message.append("以及另外 ").append(directoryManifest.size() - directoryPreview).append(" 个空目录…\n");
+        }
+        message.append("\n空目录清单会先单独请求接收方同意；文件仍然逐个请求授权。")
+                .append("\n只有接收方同意对应文件后，才会读取文件内容。")
                 .append("\n发送期间请保持本应用在前台。");
 
         new AlertDialog.Builder(this)
-                .setTitle(plan.size() == 1 ? "确认发送" : "确认批量发送")
+                .setTitle(fileCount == 0 ? "确认创建空目录" : (fileCount == 1 ? "确认发送" : "确认批量发送"))
                 .setMessage(message.toString())
                 .setNegativeButton("取消", null)
-                .setPositiveButton("开始发送", (d, w) -> sendBatchTo(device, displayName, items))
+                .setPositiveButton("开始发送",
+                        (d, w) -> sendBatchTo(device, displayName, items, directoryManifest))
                 .show();
     }
 
