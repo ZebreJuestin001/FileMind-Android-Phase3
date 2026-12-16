@@ -130,7 +130,11 @@ public final class SafFolderScanner {
                     if (childDepth > FolderTransferNames.MAX_DEPTH) {
                         throw new IOException("FOLDER_MAX_DEPTH_EXCEEDED");
                     }
-                    if (visitedDirectories.add(entry.documentId)) {
+                    if (!visitedDirectories.contains(entry.documentId)) {
+                        if (visitedDirectories.size() >= MAX_DIRECTORIES) {
+                            throw new IOException("FOLDER_TOO_MANY_DIRECTORIES");
+                        }
+                        visitedDirectories.add(entry.documentId);
                         pending.addLast(new Directory(entry.documentId,
                                 directory.relativePath + "/" + entry.name, childDepth));
                     }
@@ -178,6 +182,7 @@ public final class SafFolderScanner {
                         ? null : cursor.getString(mimeColumn);
                 long size = sizeColumn < 0 || cursor.isNull(sizeColumn)
                         ? -1L : cursor.getLong(sizeColumn);
+                if (entries.size() >= MAX_DOCUMENTS) throw new IOException("FOLDER_TOO_MANY_DOCUMENTS");
                 entries.add(new Entry(id, name, mime, size));
             }
         } catch (SecurityException e) {
