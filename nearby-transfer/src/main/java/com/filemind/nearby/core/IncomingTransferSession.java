@@ -28,11 +28,12 @@ public final class IncomingTransferSession {
         }
 
         /** Directory manifests are opt-in; old writers fail closed rather than flattening paths. */
-        default void createDirectories(FolderDirectoryManifest manifest,
-                                       CancellationToken cancellation) throws IOException {
+        default int createDirectories(FolderDirectoryManifest manifest,
+                                      CancellationToken cancellation) throws IOException {
             if (manifest != null && !manifest.isEmpty()) {
                 throw new IOException("DESTINATION_DIRECTORY_MANIFEST_NOT_SUPPORTED");
             }
+            return 0;
         }
     }
     public interface ProgressListener { void onProgress(long transferred, long total); }
