@@ -243,7 +243,6 @@ public final class TransferHistoryDb extends SQLiteOpenHelper {
 
     public void updateFolderItemStatus(String taskId, String transferId, String status) {
         ContentValues v = new ContentValues(); v.put("status", status);
-        v.put("bytes_transferred", "COMPLETED".equals(status) ? -1L : 0L);
         getWritableDatabase().update("folder_task_items", v,
                 "task_id=? AND transfer_id=?", new String[]{taskId, transferId});
         touchFolderTask(taskId);
