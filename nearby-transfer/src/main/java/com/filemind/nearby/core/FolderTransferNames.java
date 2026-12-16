@@ -43,7 +43,7 @@ public final class FolderTransferNames {
     public static String flatten(String relativeDirectory, String fileName) {
         List<String> segments = new ArrayList<>();
         if (relativeDirectory != null) {
-            String normalized = relativeDirectory.replace('\\\\', '/');
+            String normalized = relativeDirectory;
             for (String part : normalized.split("/")) {
                 if (part == null || part.trim().isEmpty()) continue;
                 segments.add(TransferMetadata.sanitizeFileName(part));
