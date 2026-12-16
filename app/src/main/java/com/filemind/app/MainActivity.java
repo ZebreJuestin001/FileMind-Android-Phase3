@@ -352,8 +352,10 @@ public final class MainActivity extends Activity {
                 if (savedItems.size() != scan.sources.size()) {
                     throw new java.io.IOException("FOLDER_TASK_INVENTORY_CHANGED: file count differs");
                 }
+                List<String> savedDirectoryPaths = history.folderTaskDirectoryPaths(taskId);
                 if (task.totalDirectories != scan.directoryCount
-                        || task.emptyDirectoryCount != scan.emptyDirectoryManifest.size()) {
+                        || task.emptyDirectoryCount != scan.emptyDirectoryManifest.size()
+                        || !savedDirectoryPaths.equals(scan.emptyDirectoryManifest.paths())) {
                     throw new java.io.IOException("FOLDER_TASK_INVENTORY_CHANGED: directory structure differs");
                 }
 
