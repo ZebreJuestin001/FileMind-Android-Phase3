@@ -101,7 +101,7 @@ public final class CoreTests {
         String unsafe = FolderTransferNames.allocate("../private//..", "../secret.txt", used);
         check(!unsafe.contains("/") && !unsafe.contains("\\\\"), "unsafe relative path separators are removed");
         check(!unsafe.startsWith("."), "dot-prefixed traversal names are removed");
-        String longLeaf = new String(new char[220]).replace('\\0', 'x') + ".extremelylongextension";
+        String longLeaf = "x".repeat(220) + ".extremelylongextension";
         String first = FolderTransferNames.allocate("root/subfolder", longLeaf, used);
         String duplicate = FolderTransferNames.allocate("root/subfolder", longLeaf, used);
         check(first.length() <= 180, "flattened filename is limited to 180 characters");
