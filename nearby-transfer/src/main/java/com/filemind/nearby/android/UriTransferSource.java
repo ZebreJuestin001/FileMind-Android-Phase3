@@ -64,7 +64,6 @@ public final class UriTransferSource {
             String last = uri.getLastPathSegment(); name = last == null ? "shared_file" : last;
         }
         if (size < 0) {
-            // File descriptor metadata is queried without reading file contents.
             try (AssetFileDescriptor afd = resolver.openAssetFileDescriptor(uri, "r")) {
                 if (afd != null) size = afd.getLength();
             } catch (Exception ignored) { /* Some cloud providers do not expose a descriptor length. */ }
@@ -86,12 +85,17 @@ public final class UriTransferSource {
 
     public UriTransferSource withTransferId(String transferId) {
         return new UriTransferSource(resolver, uri, new TransferRequest(transferId,
-                request.fileName, request.mimeType, request.sizeBytes));
+                request.fileName, request.mimeType, request.sizeBytes, request.relativePath));
     }
 
     public UriTransferSource withFileName(String fileName) {
         return new UriTransferSource(resolver, uri, new TransferRequest(request.transferId,
-                fileName, request.mimeType, request.sizeBytes));
+                fileName, request.mimeType, request.sizeBytes, request.relativePath));
+    }
+
+    public UriTransferSource withRelativePath(String relativePath) {
+        return new UriTransferSource(resolver, uri, new TransferRequest(request.transferId,
+                request.fileName, request.mimeType, request.sizeBytes, relativePath));
     }
 
     public InputStream openAgain() throws IOException {
