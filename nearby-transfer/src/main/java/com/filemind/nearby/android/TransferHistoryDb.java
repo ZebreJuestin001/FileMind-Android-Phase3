@@ -54,6 +54,9 @@ public final class TransferHistoryDb extends SQLiteOpenHelper {
                 "status TEXT NOT NULL, bytes_transferred INTEGER NOT NULL DEFAULT 0, " +
                 "PRIMARY KEY(task_id, transfer_id), UNIQUE(task_id, ordinal))");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_folder_items_task_order ON folder_task_items(task_id, ordinal)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS folder_task_directories (" +
+                "task_id TEXT NOT NULL, ordinal INTEGER NOT NULL, relative_path TEXT NOT NULL, " +
+                "status TEXT NOT NULL, PRIMARY KEY(task_id, ordinal), UNIQUE(task_id, relative_path))");
     }
 
     public static final class FolderTaskSummary {
@@ -177,6 +180,12 @@ public final class TransferHistoryDb extends SQLiteOpenHelper {
                 item.put("bytes_transferred", 0L);
                 db.insertOrThrow("folder_task_items", null, item);
             }
+            for (int i = 0; i < dirs.size(); i++) {
+                ContentValues directory = new ContentValues();
+                directory.put("task_id", taskId); directory.put("ordinal", i);
+                directory.put("relative_path", dirs.paths().get(i)); directory.put("status", "PENDING");
+                db.insertOrThrow("folder_task_directories", null, directory);
+            }
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
@@ -211,6 +220,16 @@ public final class TransferHistoryDb extends SQLiteOpenHelper {
         return Collections.unmodifiableList(result);
     }
 
+    public List<String> folderTaskDirectoryPaths(String taskId) {
+        List<String> result = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT relative_path FROM folder_task_directories WHERE task_id=? ORDER BY ordinal ASC",
+                new String[]{taskId})) {
+            while (c != null && c.moveToNext()) result.add(c.getString(0));
+        }
+        return Collections.unmodifiableList(result);
+    }
+
     public void recoverRunningFolderTasks() {
         SQLiteDatabase db = getWritableDatabase();
         long now = System.currentTimeMillis();
@@ -236,9 +255,17 @@ public final class TransferHistoryDb extends SQLiteOpenHelper {
     }
 
     public void updateFolderDirectoriesCompleted(String taskId) {
-        ContentValues v = new ContentValues(); v.put("directories_completed", 1);
-        v.put("updated_at", System.currentTimeMillis());
-        getWritableDatabase().update("folder_tasks", v, "task_id=?", new String[]{taskId});
+        SQLiteDatabase db = getWritableDatabase();
+        long now = System.currentTimeMillis();
+        db.beginTransaction();
+        try {
+            ContentValues directory = new ContentValues(); directory.put("status", "COMPLETED");
+            db.update("folder_task_directories", directory, "task_id=?", new String[]{taskId});
+            ContentValues task = new ContentValues(); task.put("directories_completed", 1);
+            task.put("updated_at", now);
+            db.update("folder_tasks", task, "task_id=?", new String[]{taskId});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
     }
 
     public void updateFolderItemStatus(String taskId, String transferId, String status) {
