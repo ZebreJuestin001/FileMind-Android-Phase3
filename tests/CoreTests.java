@@ -119,8 +119,8 @@ public final class CoreTests {
     }
 
     private static void testRelativePathNormalization() {
-        check("Photos/2026/Trips".equals(
-                TransferMetadata.sanitizeRelativePath("Photos\\\\2026/Trips")),
+        String windowsStyle = "Photos" + ((char) 92) + "2026/Trips";
+        check("Photos/2026/Trips".equals(TransferMetadata.sanitizeRelativePath(windowsStyle)),
                 "relative path separators are normalized");
         check("".equals(TransferMetadata.sanitizeRelativePath(null)),
                 "missing relative path remains an ordinary single file");
