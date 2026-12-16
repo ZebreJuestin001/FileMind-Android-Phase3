@@ -1,27 +1,12 @@
 {
   "core_tests": {"passed": 52, "failed": 0, "status": "PASS"},
-  "android_gradle_build": {
-    "status": "PASS",
-    "workflow_run_id": "49709427370",
-    "source_commit": "58f85d3e085f8e5c85fbe9948f17c13837ccf861"
-  },
-  "debug_apk": {
-    "status": "BUILT",
-    "sha256": "68f7f964e76d8d431252cc64cf71d1950b6e48964b317e244e67bdf597301471"
-  },
-  "release_library": {"status": "BUILT"},
-  "source_zip": {"status": "PACKAGED"},
-  "physical_bluetooth": {
-    "status": "NOT_TESTED",
-    "note": "Requires two physical Android devices."
-  },
+  "android_gradle_build": {"status": "PASS", "workflow_run_id": "49709984640", "commit": "f2827e1854dd9c8aa9ad3368eccc067985c1cc66"},
+  "debug_apk": {"status": "BUILT", "sha256": "eb6d12d52d98287dccbf59e4faa2151dcfc8817891d48cfff76f16416bbd673d"},
+  "physical_bluetooth": {"status": "NOT_TESTED", "note": "Requires two physical Android devices."},
   "security_invariants": {
     "receiver_consent_before_source_open": "PASS",
     "no_hash_or_file_bytes_before_consent": "PASS",
     "background_interruption_preserves_acknowledged_partial": "PASS",
-    "completion_receipt_requires_fresh_consent_and_matching_sha256": "PASS",
-    "folder_task_resume_revalidates_source_inventory": "SOURCE_REVIEWED",
-    "completed_file_skip_requires_unchanged_provider_timestamp": "SOURCE_REVIEWED",
     "default_visibility_off": "SOURCE_REVIEWED",
     "foreground_only_transfer": "SOURCE_REVIEWED"
   }
