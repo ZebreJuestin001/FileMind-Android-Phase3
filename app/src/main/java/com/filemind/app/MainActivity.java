@@ -39,6 +39,7 @@ import com.filemind.nearby.android.TransferPickerIntents;
 import com.filemind.nearby.android.UriTransferSource;
 import com.filemind.nearby.core.CancellationToken;
 import com.filemind.nearby.core.FolderDirectoryManifest;
+import com.filemind.nearby.core.FolderTransferTaskState;
 import com.filemind.nearby.core.TransferBatch;
 import com.filemind.nearby.core.TransferRequest;
 
@@ -77,7 +78,12 @@ public final class MainActivity extends Activity {
     private FolderDirectoryManifest selectedFolderManifest = FolderDirectoryManifest.empty();
     private List<String> selectedFolderManifestLines = new ArrayList<>();
     private Button viewFolderManifestButton;
+    private Button resumeFolderTaskButton;
     private Uri receiveTree;
+    private Uri selectedSourceTree;
+    private String activeFolderTaskId;
+    private String pendingResumeTaskId;
+    private int selectedFolderDirectoryCount;
     private TransferRequest incomingRequest;
     private String incomingPeer = "Nearby device";
     private volatile boolean sending;
@@ -102,6 +108,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         adapter = BluetoothAdapter.getDefaultAdapter();
         history = new TransferHistoryDb(this);
+        history.recoverRunningFolderTasks();
         SharedPreferences prefs = getSharedPreferences("filemind", MODE_PRIVATE);
         String tree = prefs.getString("receive_tree", null);
         if (tree != null) receiveTree = Uri.parse(tree);
@@ -134,8 +141,10 @@ public final class MainActivity extends Activity {
         content.addView(selectedFileText, margin(0, 2, 0, 8));
         addButton("① 选择文件（支持多选，最多 100 个）", 0xFF315CDA, v -> chooseFile());
         addButton("选择文件夹（递归扫描，最多 100 个文件）", 0xFF315CDA, v -> chooseSourceFolder());
+        resumeFolderTaskButton = addButton("恢复未完成文件夹任务", 0xFF18794E, v -> chooseFolderTaskToResume());
         viewFolderManifestButton = addButton("查看完整文件夹清单", 0xFF475467, v -> showFolderManifest());
         viewFolderManifestButton.setVisibility(View.GONE);
+        refreshResumeFolderTaskButton();
         addButton("② 搜索附近设备", 0xFF315CDA, v -> startDiscovery());
         devicesHeading = text("附近设备", 13, 0xFF667085, true);
         content.addView(devicesHeading, margin(0, 12, 0, 6));
