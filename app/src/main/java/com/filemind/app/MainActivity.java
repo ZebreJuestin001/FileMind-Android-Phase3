@@ -559,6 +559,7 @@ public final class MainActivity extends Activity {
             final int[] currentIndex = {-1};
             final String[] lastError = {""};
             final int[] directoriesConfirmed = {0};
+            final long[] lastPersistedProgress = {0L};
             boolean taskPersisted = folderTaskId == null || !createFolderTask;
             try {
                 if (folderTaskId != null) {
@@ -582,6 +583,7 @@ public final class MainActivity extends Activity {
 
                     @Override public void onFileStarted(int index, int count, UriTransferSource source) {
                         currentIndex[0] = index;
+                        lastPersistedProgress[0] = 0L;
                         TransferRequest request = source.request();
                         if (folderTaskId != null) {
                             history.updateFolderItemStatus(folderTaskId, request.transferId, "RUNNING");
@@ -594,9 +596,11 @@ public final class MainActivity extends Activity {
                     }
 
                     @Override public void onFileProgress(int index, int count, long done, long total) {
-                        if (folderTaskId != null) {
+                        if (folderTaskId != null
+                                && (done == total || done - lastPersistedProgress[0] >= 1024L * 1024L)) {
                             history.updateFolderItemProgress(folderTaskId,
                                     queue.get(index).request().transferId, done);
+                            lastPersistedProgress[0] = done;
                         }
                         main.post(() -> {
                             updateProgress(done, total);
@@ -887,6 +891,13 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_FILE && resultCode == RESULT_OK && data != null) {
+            selectedSources.clear();
+            selectedSourceTree = null;
+            activeFolderTaskId = null;
+            selectedFolderDirectoryCount = 0;
+            selectedFolderManifest = FolderDirectoryManifest.empty();
+            selectedFolderManifestLines.clear();
+            viewFolderManifestButton.setVisibility(View.GONE);
             List<Uri> uris = TransferPickerIntents.selectedUris(data);
             if (uris.isEmpty()) { toast("没有选择文件"); return; }
             if (uris.size() > TransferBatch.MAX_FILES) {
