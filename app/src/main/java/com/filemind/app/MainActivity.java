@@ -929,9 +929,14 @@ public final class MainActivity extends Activity {
                 prepareFolderTaskResume(taskId, tree);
                 return;
             }
-            selectedSourceTree = tree;
+            selectedSourceTree = null;
             activeFolderTaskId = null;
             selectedFolderDirectoryCount = 0;
+            selectedSources.clear();
+            selectedFolderManifest = FolderDirectoryManifest.empty();
+            selectedFolderManifestLines.clear();
+            viewFolderManifestButton.setVisibility(View.GONE);
+            selectedFileText.setText("正在扫描新文件夹…");
             progressText.setText("正在递归扫描文件夹元数据…");
             io.execute(() -> {
                 try {
