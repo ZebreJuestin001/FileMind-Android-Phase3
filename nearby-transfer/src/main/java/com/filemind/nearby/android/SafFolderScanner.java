@@ -173,23 +173,16 @@ public final class SafFolderScanner {
             }
         }
 
-        List<String> emptyDirectoryPaths = new ArrayList<>();
-        for (String path : directoryPaths) {
-            if (!directoriesContainingFiles.contains(path.toLowerCase(Locale.ROOT))) {
-                emptyDirectoryPaths.add(path);
-            }
-        }
-        if (sources.isEmpty() && emptyDirectoryPaths.isEmpty()) {
+        final FolderDirectoryManifest emptyManifest;
+        try { emptyManifest = FolderDirectoryManifest.emptySubtrees(directoryPaths, directoriesContainingFiles); }
+        catch (IllegalArgumentException e) { throw new IOException("FOLDER_DIRECTORY_MANIFEST_INVALID", e); }
+        if (sources.isEmpty() && emptyManifest.isEmpty()) {
             throw new IOException("FOLDER_CONTAINS_NO_CONTENT");
         }
 
         final TransferBatch batch;
         try { batch = requests.isEmpty() ? null : new TransferBatch(requests); }
         catch (IllegalArgumentException e) { throw new IOException("FOLDER_MANIFEST_INVALID", e); }
-
-        final FolderDirectoryManifest emptyManifest;
-        try { emptyManifest = new FolderDirectoryManifest(emptyDirectoryPaths); }
-        catch (IllegalArgumentException e) { throw new IOException("FOLDER_DIRECTORY_MANIFEST_INVALID", e); }
 
         return new ScanResult(sources, batch, directoriesVisited, directoryPaths.size(),
                 batch == null ? 0L : batch.totalBytes(), emptyManifest, manifestLines);
