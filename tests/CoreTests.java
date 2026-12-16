@@ -207,7 +207,7 @@ public final class CoreTests {
         check(FolderTransferTaskState.canResumeTask("PAUSED"), "paused folder task can resume");
         check(FolderTransferTaskState.canResumeTask("PARTIAL"), "partial folder task can resume");
         check(!FolderTransferTaskState.canResumeTask("COMPLETED"), "completed folder task is not resumable");
-        check(!FolderTransferTaskState.canResumeTask("CANCELLED"), "explicitly cancelled folder task is not resumable");
+        check(FolderTransferTaskState.canResumeTask("CANCELLED"), "user-stopped folder task can be resumed explicitly later");
     }
 
     private static void testFolderTaskItemResumeStatuses() {
