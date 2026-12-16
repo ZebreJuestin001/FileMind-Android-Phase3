@@ -20,6 +20,14 @@ public final class CoreTests {
         testRelativePathEnforcesDepthAndLengthLimits();
         testFolderDirectoryManifestNormalizesAndOrders();
         testFolderDirectoryManifestIdentifiesEmptySubtrees();
+        testFolderTaskResumableStatuses();
+        testFolderTaskItemResumeStatuses();
+        testFolderTaskSkipsOnlyUnchangedCompletedItems();
+        testFolderTaskChangedItemIsNotSkipped();
+        testFolderTaskWithoutTimestampIsNotSkipped();
+        testFolderTaskSuccessfulTerminalItems();
+        testFolderTaskRunOutcomePriority();
+        testFolderTaskInterruptionClassification();
         testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths();
         testFolderDirectoryManifestEnforcesBounds();
         testFolderDirectoryManifestProtocolRoundTrip();
@@ -51,7 +59,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 42/42 core tests");
+        System.out.println("PASS 50/50 core tests");
     }
 
     private static void testTransferBatchSummaryAndOrder() {
@@ -190,6 +198,71 @@ public final class CoreTests {
                 "empty parent and nested empty directory are both retained");
         check(!manifest.paths().contains("Projects"),
                 "directory containing files is not treated as empty");
+    }
+
+    private static void testFolderTaskResumableStatuses() {
+        check(FolderTransferTaskState.canResumeTask("READY"), "ready folder task can resume");
+        check(FolderTransferTaskState.canResumeTask("PAUSED"), "paused folder task can resume");
+        check(FolderTransferTaskState.canResumeTask("PARTIAL"), "partial folder task can resume");
+        check(!FolderTransferTaskState.canResumeTask("COMPLETED"), "completed folder task is not resumable");
+        check(!FolderTransferTaskState.canResumeTask("CANCELLED"), "explicitly cancelled folder task is not resumable");
+    }
+
+    private static void testFolderTaskItemResumeStatuses() {
+        check(FolderTransferTaskState.canResumeItem("PENDING"), "pending item remains in resume queue");
+        check(FolderTransferTaskState.canResumeItem("INTERRUPTED"), "interrupted item remains in resume queue");
+        check(FolderTransferTaskState.canResumeItem("FAILED"), "failed item can be retried by explicit resume");
+        check(FolderTransferTaskState.canResumeItem("REJECTED"), "rejected item can be retried after a new user action");
+        check(!FolderTransferTaskState.canResumeItem("COMPLETED"), "completed item is not automatically queued");
+        check(!FolderTransferTaskState.canResumeItem("SKIPPED"), "safely skipped item is not queued");
+    }
+
+    private static void testFolderTaskSkipsOnlyUnchangedCompletedItems() {
+        check(FolderTransferTaskState.canSkipCompletedItem("COMPLETED", 1700000000000L, 1700000000000L),
+                "completed item with unchanged provider timestamp can be skipped");
+    }
+
+    private static void testFolderTaskChangedItemIsNotSkipped() {
+        check(!FolderTransferTaskState.canSkipCompletedItem("COMPLETED", 1700000000000L, 1700000001000L),
+                "completed item with changed provider timestamp is revalidated");
+    }
+
+    private static void testFolderTaskWithoutTimestampIsNotSkipped() {
+        check(!FolderTransferTaskState.canSkipCompletedItem("COMPLETED", 0L, 0L),
+                "provider without modification time cannot silently skip completed content");
+        check(!FolderTransferTaskState.canSkipCompletedItem("COMPLETED", 1700000000000L, 0L),
+                "missing current modification time disables completed-item skipping");
+    }
+
+    private static void testFolderTaskSuccessfulTerminalItems() {
+        check(FolderTransferTaskState.isSuccessfulTerminalItem("COMPLETED"),
+                "completed file is a successful terminal item");
+        check(FolderTransferTaskState.isSuccessfulTerminalItem("SKIPPED"),
+                "safely skipped file is a successful terminal item");
+        check(!FolderTransferTaskState.isSuccessfulTerminalItem("REJECTED"),
+                "rejected file does not make a folder task complete");
+        check(!FolderTransferTaskState.isSuccessfulTerminalItem("INTERRUPTED"),
+                "interrupted file does not make a folder task complete");
+    }
+
+    private static void testFolderTaskRunOutcomePriority() {
+        check("COMPLETED".equals(FolderTransferTaskState.taskStatusAfterRun(true, true, true)),
+                "complete task remains completed even if lifecycle flags are set late");
+        check("PAUSED".equals(FolderTransferTaskState.taskStatusAfterRun(false, true, false)),
+                "background interruption persists task as paused");
+        check("CANCELLED".equals(FolderTransferTaskState.taskStatusAfterRun(false, false, true)),
+                "explicit user cancellation is distinct from pause");
+        check("PARTIAL".equals(FolderTransferTaskState.taskStatusAfterRun(false, false, false)),
+                "ordinary incomplete run persists as partial");
+    }
+
+    private static void testFolderTaskInterruptionClassification() {
+        check("INTERRUPTED".equals(FolderTransferTaskState.itemStatusAfterInterruption(true, false)),
+                "background lifecycle interruption preserves item for resume");
+        check("CANCELLED".equals(FolderTransferTaskState.itemStatusAfterInterruption(false, true)),
+                "explicit cancel is recorded separately");
+        check("FAILED".equals(FolderTransferTaskState.itemStatusAfterInterruption(false, false)),
+                "transport failure is recorded as failed");
     }
 
     private static void testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths() {
