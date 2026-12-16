@@ -1,4 +1,4 @@
-# Nearby Transfer Engine P1.8.1
+# Nearby Transfer Engine P1.8.2
 
 Reusable Android Java library for FileMind Bluetooth Classic file transfer.
 
@@ -63,3 +63,13 @@ V1.7 adds `SafFolderScanner` for bounded, metadata-only recursive SAF tree scans
 - ReceiverConsentGate presents the directory list for a separate explicit approval. Only after approval does SafDirectoryWriter create/reuse directories beneath the user-selected SAF tree. File entries still require independent per-file approval before the source is opened.
 - The manifest is bounded to 500 paths and 32,768 aggregate path characters. Paths reject traversal/absolute forms and case-insensitive duplicates. Directory creation is idempotent, so a retry can safely reuse folders already created before a provider failure. The receiver acknowledges the exact number of directory paths resolved/created; the sender verifies that count before continuing with file transfers.
 - V1 and V2 file request frames remain unchanged. Empty-directory manifest sending requires a V1.8.1 receiver; a V1.8.1 receiver accepts V1.8 file requests.
+
+## V1.8.2 durable folder task resume
+
+- `TransferHistoryDb` migrates to SQLite schema v2 and adds durable `folder_tasks` / `folder_task_items` tables. Existing transfer history is preserved.
+- Task creation and ordered item identity are persisted transactionally before connecting. Stable transfer UUIDs are restored after app restart so the receiver can continue from its acknowledged `.part` prefix.
+- A stale RUNNING task is converted to PAUSED and its active item to INTERRUPTED on next launch. User action is required to choose the task, revalidate/re-authorize the same SAF tree and reconnect to a visible receiver.
+- Completed items are skipped only when the provider supplies a matching non-zero last-modified timestamp. Providers that omit timestamps cause conservative retransfer using the same transfer ID; the receiver checks the digest after explicit consent before reusing partial data.
+- The task persists empty-directory acknowledgement, so the V3 directory manifest is not repeated once the receiver has confirmed it.
+- Progress snapshots are throttled to at most one write per MiB or the final byte count; receiver-side fsynced ACK offsets remain the authoritative resume position.
+- Run `./tests/run-core-tests.sh` (50 core tests). Android build is validated by GitHub Actions; physical two-device and OEM SAF testing remains outstanding.
