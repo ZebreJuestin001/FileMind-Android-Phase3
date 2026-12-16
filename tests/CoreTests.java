@@ -19,6 +19,7 @@ public final class CoreTests {
         testRelativePathRejectsTraversalAndAbsolute();
         testRelativePathEnforcesDepthAndLengthLimits();
         testFolderDirectoryManifestNormalizesAndOrders();
+        testFolderDirectoryManifestIdentifiesEmptySubtrees();
         testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths();
         testFolderDirectoryManifestEnforcesBounds();
         testFolderDirectoryManifestProtocolRoundTrip();
@@ -50,7 +51,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 41/41 core tests");
+        System.out.println("PASS 42/42 core tests");
     }
 
     private static void testTransferBatchSummaryAndOrder() {
@@ -175,6 +176,20 @@ public final class CoreTests {
         try { manifest.paths().add("mutate"); }
         catch (UnsupportedOperationException expected) { immutable = true; }
         check(immutable, "directory manifest path list is immutable");
+    }
+
+    private static void testFolderDirectoryManifestIdentifiesEmptySubtrees() {
+        FolderDirectoryManifest manifest = FolderDirectoryManifest.emptySubtrees(
+                Arrays.asList("Projects", "Projects/Empty", "Projects/Docs",
+                        "OnlyEmpty", "OnlyEmpty/Nested"),
+                new java.util.HashSet<>(Arrays.asList("projects", "projects/docs")));
+        check(manifest.size() == 3, "empty subtree derivation retains nested empty folders");
+        check(manifest.paths().contains("Projects/Empty"),
+                "empty child beside files is retained even when its parent is populated");
+        check(manifest.paths().contains("OnlyEmpty") && manifest.paths().contains("OnlyEmpty/Nested"),
+                "empty parent and nested empty directory are both retained");
+        check(!manifest.paths().contains("Projects"),
+                "directory containing files is not treated as empty");
     }
 
     private static void testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths() {
