@@ -100,6 +100,17 @@ public final class SafDirectoryWriter implements IncomingTransferSession.Destina
         }
     }
 
+    @Override public void createDirectories(com.filemind.nearby.core.FolderDirectoryManifest manifest,
+                                             CancellationToken cancellation) throws IOException {
+        if (manifest == null) throw new IOException("DIRECTORY_MANIFEST_NULL");
+        for (String relativePath : manifest.paths()) {
+            checkWorkerInterrupted();
+            cancellation.throwIfCancelled();
+            // Idempotent: existing unambiguous directories are reused, so a retry is safe.
+            ensureParentDirectory(relativePath);
+        }
+    }
+
     private Uri ensureParentDirectory(String relativePath) throws IOException {
         final String rootId;
         try {
