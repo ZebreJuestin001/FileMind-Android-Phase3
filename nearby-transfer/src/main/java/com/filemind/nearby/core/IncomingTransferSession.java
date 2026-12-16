@@ -17,6 +17,15 @@ public final class IncomingTransferSession {
     }
     public interface DestinationWriter {
         void saveVerifiedFile(File stagedFile, String fileName, String mimeType, CancellationToken cancellation) throws IOException;
+
+        /** Legacy writers remain source-compatible but must opt in before accepting folder paths. */
+        default void saveVerifiedFile(File stagedFile, String fileName, String mimeType,
+                                      CancellationToken cancellation, String relativePath) throws IOException {
+            if (relativePath != null && !relativePath.isEmpty()) {
+                throw new IOException("DESTINATION_PATH_NOT_SUPPORTED");
+            }
+            saveVerifiedFile(stagedFile, fileName, mimeType, cancellation);
+        }
     }
     public interface ProgressListener { void onProgress(long transferred, long total); }
 
@@ -102,7 +111,7 @@ public final class IncomingTransferSession {
             throw e;
         }
         TransferMetadata metadata = new TransferMetadata(request.transferId, request.fileName,
-                request.mimeType, request.sizeBytes, suppliedHash);
+                request.mimeType, request.sizeBytes, suppliedHash, request.relativePath);
         boolean reusable = matches(sidecar, metadata) && part.isFile() && part.length() <= metadata.sizeBytes;
         if (!reusable) { safeDelete(part); safeDelete(sidecar); }
         long offset = reusable ? part.length() : 0;
@@ -168,7 +177,8 @@ public final class IncomingTransferSession {
         checkCancellation(cancellation, part, sidecar);
         checkWorkerInterrupted();
         try {
-            destination.saveVerifiedFile(part, metadata.fileName, metadata.mimeType, cancellation);
+            destination.saveVerifiedFile(part, metadata.fileName, metadata.mimeType,
+                    cancellation, metadata.relativePath);
             TransferProtocol.writeResult(out, true, "OK");
             safeDelete(part); safeDelete(sidecar);
             return Outcome.COMPLETED;
@@ -195,6 +205,7 @@ public final class IncomingTransferSession {
             return request.transferId.equals(p.getProperty("id"))
                     && Long.toString(request.sizeBytes).equals(p.getProperty("size"))
                     && request.fileName.equals(p.getProperty("name"))
+                    && request.relativePath.equals(p.getProperty("path", ""))
                     && (p.getProperty("mime") == null || request.mimeType.equals(p.getProperty("mime")));
         } catch (Exception ignored) { return false; }
     }
@@ -208,6 +219,7 @@ public final class IncomingTransferSession {
                     && m.sha256.equals(p.getProperty("sha256"))
                     && Long.toString(m.sizeBytes).equals(p.getProperty("size"))
                     && m.fileName.equals(p.getProperty("name"))
+                    && m.relativePath.equals(p.getProperty("path", ""))
                     && (p.getProperty("mime") == null || m.mimeType.equals(p.getProperty("mime")));
         } catch (Exception ignored) { return false; }
     }
@@ -217,6 +229,7 @@ public final class IncomingTransferSession {
         p.setProperty("id", m.transferId); p.setProperty("sha256", m.sha256);
         p.setProperty("size", Long.toString(m.sizeBytes)); p.setProperty("name", m.fileName);
         p.setProperty("mime", m.mimeType);
+        p.setProperty("path", m.relativePath);
         File temp = new File(file.getParentFile(), file.getName() + ".tmp");
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(temp)) {
             p.store(out, "FileMind pending transfer");
