@@ -54,6 +54,8 @@ public final class OutgoingTransferClient {
         void onFileStarted(int index, int count, UriTransferSource source);
         void onFileProgress(int index, int count, long transferred, long total);
         void onFileFinished(int index, int count, UriTransferSource source, String resultCode, String message);
+        default void onDirectoryManifestFinished(int requested, int completed,
+                                                 String resultCode, String message) {}
     }
 
     /**
@@ -95,11 +97,18 @@ public final class OutgoingTransferClient {
                     TransferProtocol.Decision directoryDecision =
                             TransferProtocol.readFolderDirectoryManifestResult(in);
                     if (!directoryDecision.accepted) {
+                        if (listener != null) listener.onDirectoryManifestFinished(
+                                directoryManifest.size(), 0, "REJECTED", directoryDecision.reason);
                         throw new IOException("FOLDER_DIRECTORIES_REJECTED: " + directoryDecision.reason);
                     }
                     if (directoryDecision.resumeOffset != directoryManifest.size()) {
+                        if (listener != null) listener.onDirectoryManifestFinished(
+                                directoryManifest.size(), (int) directoryDecision.resumeOffset,
+                                "FAILED", "FOLDER_DIRECTORY_COUNT_MISMATCH");
                         throw new IOException("FOLDER_DIRECTORY_COUNT_MISMATCH");
                     }
+                    if (listener != null) listener.onDirectoryManifestFinished(
+                            directoryManifest.size(), (int) directoryDecision.resumeOffset, "COMPLETED", "");
                 }
                 for (int i = 0; i < sources.size(); i++) {
                     cancellation.throwIfCancelled();
