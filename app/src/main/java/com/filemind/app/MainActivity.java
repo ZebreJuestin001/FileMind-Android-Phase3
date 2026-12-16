@@ -877,6 +877,7 @@ public final class MainActivity extends Activity {
             }
         } catch (Exception e) { out.append("读取记录失败：").append(safeMessage(e)); }
         historyText.setText(out.length() == 0 ? "暂无记录。" : out.toString().trim());
+        refreshResumeFolderTaskButton();
     }
 
     private void stopDiscovery() {
