@@ -22,6 +22,8 @@ public final class TransferProtocol {
     private static final int TYPE_CANCEL = 7;
     private static final int TYPE_HASH = 8;
     private static final int TYPE_RESUME_DECISION = 9;
+    private static final int TYPE_FOLDER_DIRECTORY_MANIFEST = 10;
+    private static final int TYPE_FOLDER_DIRECTORY_MANIFEST_RESULT = 11;
 
     public static final class Decision {
         public final boolean accepted;
@@ -31,6 +33,15 @@ public final class TransferProtocol {
             this.accepted = accepted; this.resumeOffset = resumeOffset;
             this.reason = reason == null ? "" : reason;
         }
+    }
+
+    public static final class IncomingFrame {
+        public final TransferRequest request;
+        public final FolderDirectoryManifest directoryManifest;
+        private IncomingFrame(TransferRequest request, FolderDirectoryManifest directoryManifest) {
+            this.request = request; this.directoryManifest = directoryManifest;
+        }
+        public boolean isDirectoryManifest() { return directoryManifest != null; }
     }
 
     public static final class Chunk {
@@ -69,19 +80,73 @@ public final class TransferProtocol {
         }
     }
 
-    public static TransferRequest readRequest(DataInputStream in) throws IOException {
-        int magic = in.readInt(); int version = in.readUnsignedShort(); int type = in.readUnsignedByte();
+    public static final int FOLDER_MANIFEST_VERSION = 3;
+
+    /** Sends only directory paths for empty directory trees; no file names, sizes or bytes. */
+    public static void writeFolderDirectoryManifest(DataOutputStream out,
+                                                    FolderDirectoryManifest manifest) throws IOException {
+        if (manifest == null || manifest.isEmpty()) throw new IOException("DIRECTORY_MANIFEST_EMPTY");
+        synchronized (out) {
+            out.writeInt(MAGIC);
+            out.writeShort(FOLDER_MANIFEST_VERSION);
+            out.writeByte(TYPE_FOLDER_DIRECTORY_MANIFEST);
+            out.writeShort(manifest.size());
+            for (String path : manifest.paths()) out.writeUTF(path);
+            out.flush();
+        }
+    }
+
+    public static void writeFolderDirectoryManifestResult(DataOutputStream out,
+                                                          boolean accepted, String reason) throws IOException {
+        synchronized (out) {
+            out.writeByte(TYPE_FOLDER_DIRECTORY_MANIFEST_RESULT);
+            out.writeBoolean(accepted);
+            out.writeUTF(bounded(reason, 160));
+            out.flush();
+        }
+    }
+
+    public static Decision readFolderDirectoryManifestResult(DataInputStream in) throws IOException {
+        expectType(in, TYPE_FOLDER_DIRECTORY_MANIFEST_RESULT);
+        return new Decision(in.readBoolean(), 0, in.readUTF());
+    }
+
+    /** Reads the next request/control frame on a batch connection. */
+    public static IncomingFrame readIncomingFrame(DataInputStream in) throws IOException {
+        int magic = in.readInt();
+        int version = in.readUnsignedShort();
+        int type = in.readUnsignedByte();
         if (magic != MAGIC) throw new IOException("BAD_MAGIC");
-        if (version != VERSION && version != FOLDER_PATH_VERSION) throw new IOException("UNSUPPORTED_VERSION");
-        if (type != TYPE_REQUEST) throw new IOException("EXPECTED_REQUEST");
-        try {
-            String id = in.readUTF();
-            String name = in.readUTF();
-            String mime = in.readUTF();
-            long size = in.readLong();
-            String relativePath = version == FOLDER_PATH_VERSION ? in.readUTF() : "";
-            return new TransferRequest(id, name, mime, size, relativePath);
-        } catch (IllegalArgumentException e) { throw new IOException("INVALID_REQUEST", e); }
+        if (type == TYPE_REQUEST) {
+            if (version != VERSION && version != FOLDER_PATH_VERSION) throw new IOException("UNSUPPORTED_VERSION");
+            try {
+                String id = in.readUTF();
+                String name = in.readUTF();
+                String mime = in.readUTF();
+                long size = in.readLong();
+                String relativePath = version == FOLDER_PATH_VERSION ? in.readUTF() : "";
+                return new IncomingFrame(new TransferRequest(id, name, mime, size, relativePath), null);
+            } catch (IllegalArgumentException e) { throw new IOException("INVALID_REQUEST", e); }
+        }
+        if (type == TYPE_FOLDER_DIRECTORY_MANIFEST) {
+            if (version != FOLDER_MANIFEST_VERSION) throw new IOException("UNSUPPORTED_FOLDER_MANIFEST_VERSION");
+            int count = in.readUnsignedShort();
+            if (count < 1 || count > FolderDirectoryManifest.MAX_DIRECTORIES) {
+                throw new IOException("INVALID_DIRECTORY_MANIFEST_COUNT");
+            }
+            try {
+                java.util.List<String> paths = new java.util.ArrayList<>(count);
+                for (int i = 0; i < count; i++) paths.add(in.readUTF());
+                return new IncomingFrame(null, new FolderDirectoryManifest(paths));
+            } catch (IllegalArgumentException e) { throw new IOException("INVALID_DIRECTORY_MANIFEST", e); }
+        }
+        throw new IOException("UNEXPECTED_INCOMING_FRAME_" + type);
+    }
+
+    public static TransferRequest readRequest(DataInputStream in) throws IOException {
+        IncomingFrame frame = readIncomingFrame(in);
+        if (frame.request == null) throw new IOException("EXPECTED_REQUEST");
+        return frame.request;
     }
 
     /** Receiver's explicit UI decision. A false result ends the session before hash or file bytes are sent. */
