@@ -12,6 +12,9 @@ public final class CoreTests {
         testTransferBatchSummaryAndOrder();
         testTransferBatchRejectsEmptyAndOversizedPlans();
         testTransferBatchRejectsDuplicateIds();
+        testFolderNamesPreserveRelativePath();
+        testFolderNamesAvoidCaseInsensitiveCollisions();
+        testFolderNamesSanitizeTraversalAndStayBounded();
         testSenderHonorsCancellationBeforeRequest();
         testMultipleFileSessionsShareConnection();
         testRejectedBatchItemDoesNotBlockNextSession();
@@ -33,7 +36,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 24/24 core tests");
+        System.out.println("PASS 27/27 core tests");
     }
 
     private static void testTransferBatchSummaryAndOrder() {
@@ -75,6 +78,36 @@ public final class CoreTests {
         try { new TransferBatch(Arrays.asList(first, duplicate)); }
         catch (IllegalArgumentException expected) { rejected = "BATCH_DUPLICATE_TRANSFER_ID".equals(expected.getMessage()); }
         check(rejected, "duplicate transfer IDs are rejected");
+    }
+
+    private static void testFolderNamesPreserveRelativePath() {
+        java.util.Set<String> used = new java.util.HashSet<>();
+        String name = FolderTransferNames.allocate("Photos/2026", "image.jpg", used);
+        check("Photos__2026__image.jpg".equals(name), "folder path is retained in flattened filename");
+        check(!name.contains("/") && !name.contains("\\\\"), "flattened filename has no path separators");
+    }
+
+    private static void testFolderNamesAvoidCaseInsensitiveCollisions() {
+        java.util.Set<String> used = new java.util.HashSet<>();
+        String first = FolderTransferNames.allocate("Photos/2026", "image.jpg", used);
+        String second = FolderTransferNames.allocate("photos/2026", "IMAGE.JPG", used);
+        check(first.equals("Photos__2026__image.jpg"), "first flattened filename remains readable");
+        check(second.equals("photos__2026__IMAGE (1).JPG"), "case-insensitive collision receives a suffix");
+        check(used.size() == 2, "folder filename keys are tracked uniquely");
+    }
+
+    private static void testFolderNamesSanitizeTraversalAndStayBounded() {
+        java.util.Set<String> used = new java.util.HashSet<>();
+        String unsafe = FolderTransferNames.allocate("../private//..", "../secret.txt", used);
+        check(!unsafe.contains("/") && !unsafe.contains("\\\\"), "unsafe relative path separators are removed");
+        check(!unsafe.startsWith("."), "dot-prefixed traversal names are removed");
+        String longLeaf = new String(new char[220]).replace('\\0', 'x') + ".extremelylongextension";
+        String first = FolderTransferNames.allocate("root/subfolder", longLeaf, used);
+        String duplicate = FolderTransferNames.allocate("root/subfolder", longLeaf, used);
+        check(first.length() <= 180, "flattened filename is limited to 180 characters");
+        check(duplicate.length() <= 180, "collision suffix respects 180 character limit");
+        check(!first.equals(duplicate), "long duplicate filename still receives unique suffix");
+        check(FolderTransferNames.MAX_DEPTH == 16, "folder scanner depth limit is explicit");
     }
 
     private static void testSenderHonorsCancellationBeforeRequest() throws Exception {
