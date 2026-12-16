@@ -28,6 +28,8 @@ public final class CoreTests {
         testFolderTaskSuccessfulTerminalItems();
         testFolderTaskRunOutcomePriority();
         testFolderTaskInterruptionClassification();
+        testCompletedReceiptPreventsDuplicateSave();
+        testCompletedReceiptDoesNotHideChangedContent();
         testFolderDirectoryManifestRejectsUnsafeAndDuplicatePaths();
         testFolderDirectoryManifestEnforcesBounds();
         testFolderDirectoryManifestProtocolRoundTrip();
@@ -59,7 +61,7 @@ public final class CoreTests {
         testInterruptedTransferResumesAtLastAck();
         testHashMismatchNeverSaves();
         testCancelFrameIsRecognized();
-        System.out.println("PASS 50/50 core tests");
+        System.out.println("PASS 52/52 core tests");
     }
 
     private static void testTransferBatchSummaryAndOrder() {
@@ -1023,6 +1025,80 @@ public final class CoreTests {
         check(!secondReceiver.isAlive(), "resumed receiver ended");
         if (secondError[0] != null) throw new AssertionError("resume failed", secondError[0]);
         check(Arrays.equals(payload, Files.readAllBytes(saved.toPath())), "resumed file matches original");
+    }
+
+    private static void testCompletedReceiptPreventsDuplicateSave() throws Exception {
+        byte[] payload = new byte[48_123];
+        new Random(2026).nextBytes(payload);
+        String id = java.util.UUID.randomUUID().toString();
+        TransferRequest request = new TransferRequest(id, "receipt.bin",
+                "application/octet-stream", payload.length, "Exports");
+        File root = Files.createTempDirectory("filemind-completed-receipt").toFile();
+        File staging = new File(root, "staging");
+        AtomicInteger saves = new AtomicInteger();
+
+        runReceiptTransferAttempt(staging, request, payload, saves);
+        check(saves.get() == 1, "first approved transfer saves the destination once");
+        check(new File(staging, id + ".done").isFile(), "successful transfer writes a compact completion receipt");
+
+        runReceiptTransferAttempt(staging, request, payload, saves);
+        check(saves.get() == 1, "retry after a lost final result does not save a duplicate destination");
+    }
+
+    private static void testCompletedReceiptDoesNotHideChangedContent() throws Exception {
+        byte[] first = new byte[12_345];
+        byte[] changed = new byte[12_345];
+        new Random(1).nextBytes(first);
+        new Random(2).nextBytes(changed);
+        String id = java.util.UUID.randomUUID().toString();
+        TransferRequest request = new TransferRequest(id, "changed.bin",
+                "application/octet-stream", first.length, "Exports");
+        File root = Files.createTempDirectory("filemind-receipt-changed").toFile();
+        File staging = new File(root, "staging");
+        AtomicInteger saves = new AtomicInteger();
+
+        runReceiptTransferAttempt(staging, request, first, saves);
+        runReceiptTransferAttempt(staging, request, changed, saves);
+        check(saves.get() == 2, "different SHA-256 content invalidates the old completion receipt");
+    }
+
+    private static void runReceiptTransferAttempt(File staging, TransferRequest request,
+                                                  byte[] payload, AtomicInteger saves) throws Exception {
+        PipedInputStream receiverInput = new PipedInputStream(128 * 1024);
+        PipedOutputStream senderOutput = new PipedOutputStream(receiverInput);
+        PipedInputStream senderInput = new PipedInputStream(128 * 1024);
+        PipedOutputStream receiverOutput = new PipedOutputStream(senderInput);
+        Throwable[] receiverError = new Throwable[1];
+        Thread receiver = new Thread(() -> {
+            try {
+                new IncomingTransferSession(staging, 0).receive(
+                        new DataInputStream(receiverInput), new DataOutputStream(receiverOutput),
+                        (incoming, offset, token) -> true,
+                        new IncomingTransferSession.DestinationWriter() {
+                            @Override public void saveVerifiedFile(File staged, String name, String mime,
+                                                                   CancellationToken token) {
+                                saves.incrementAndGet();
+                            }
+                        }, new CancellationToken(), null);
+            } catch (Throwable t) {
+                receiverError[0] = t;
+            } finally {
+                try { receiverOutput.close(); } catch (IOException ignored) {}
+                try { receiverInput.close(); } catch (IOException ignored) {}
+            }
+        }, "filemind-completion-receipt-test");
+        receiver.start();
+        try {
+            new OutgoingTransferSession().send(request, () -> new ByteArrayInputStream(payload),
+                    new DataInputStream(senderInput), new DataOutputStream(senderOutput),
+                    new CancellationToken(), null);
+        } finally {
+            senderOutput.close();
+            senderInput.close();
+        }
+        receiver.join(5000);
+        check(!receiver.isAlive(), "completion receipt receiver attempt terminates");
+        if (receiverError[0] != null) throw new AssertionError("completion receipt receiver failed", receiverError[0]);
     }
 
     private static void testHashMismatchNeverSaves() throws Exception {
