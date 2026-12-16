@@ -458,7 +458,6 @@ public final class MainActivity extends Activity {
                 cancelButton.setEnabled(false);
                 String state = paused ? "已暂停（页面离开前台）" : (cancelled ? "已停止"
                         : (successCount == 0 && failedCount == 0 && !error.isEmpty() ? "未完成" : "处理完成"));
-                int directoryCount = directoryManifest == null ? 0 : directoryManifest.size();
                 progressText.setText("文件夹任务" + state + "：文件成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
                         + "，空目录已确认创建 " + confirmedDirectories
