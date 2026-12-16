@@ -67,4 +67,4 @@ The current repository contains the Android app and reusable Nearby Transfer lib
 - File requests continue to require separate per-file consent. No file names, sizes, hashes or content bytes are included in the directory manifest; hashes and file bytes remain behind the per-file approval gate.
 - Folder manifest creation is idempotent: already existing unambiguous directories are reused. Path traversal, absolute paths, duplicate case-insensitive paths, file/directory conflicts, and provider failures fail closed.
 - V1 and V2 file request frames are unchanged. Empty-directory manifest transfers require V1.8.1 on the receiving device; V1.8.1 receivers continue to accept V1.8 file requests.
-- Core regression tests: 41.
+- Core regression tests: 42.
