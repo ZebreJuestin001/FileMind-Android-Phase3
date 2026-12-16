@@ -241,6 +241,21 @@ public final class MainActivity extends Activity {
         startActivityForResult(TransferPickerIntents.chooseSourceDirectory(), REQ_FOLDER);
     }
 
+    private void showFolderManifest() {
+        if (selectedFolderManifestLines.isEmpty()) { toast("当前没有文件夹清单"); return; }
+        StringBuilder listing = new StringBuilder();
+        for (String line : selectedFolderManifestLines) listing.append(line).append("\\n");
+        ScrollView scroll = new ScrollView(this);
+        TextView body = text(listing.toString(), 13, 0xFF334155, false);
+        body.setPadding(dp(16), dp(10), dp(16), dp(10));
+        scroll.addView(body);
+        new AlertDialog.Builder(this)
+                .setTitle("完整文件夹清单 · " + selectedFolderManifestLines.size() + " 项")
+                .setView(scroll)
+                .setPositiveButton("关闭", null)
+                .show();
+    }
+
     private void chooseReceiveDirectory() {
         startActivityForResult(TransferPickerIntents.chooseReceiveDirectory(), REQ_DIRECTORY);
     }
@@ -654,6 +669,9 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         selectedSources.clear();
                         selectedSources.addAll(prepared);
+                        selectedFolderManifest = FolderDirectoryManifest.empty();
+                        selectedFolderManifestLines.clear();
+                        viewFolderManifestButton.setVisibility(View.GONE);
                         selectedFileText.setText(plan.size() + " 个文件 · 总计 " + formatBytes(plan.totalBytes()));
                         progressText.setText("文件列表已准备。点击搜索附近设备。");
                     });
@@ -671,9 +689,14 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         selectedSources.clear();
                         selectedSources.addAll(result.sources);
-                        selectedFileText.setText("文件夹扫描完成 · " + result.batch.size() + " 个文件 · 总计 "
-                                + formatBytes(result.batch.totalBytes()) + " · 目录 " + result.directoriesVisited);
-                        progressText.setText("文件夹清单已准备；接收端将恢复原始子文件夹结构。尚未读取文件内容。点击搜索附近设备。");
+                        selectedFolderManifest = result.emptyDirectoryManifest;
+                        selectedFolderManifestLines = new ArrayList<>(result.manifestLines);
+                        viewFolderManifestButton.setVisibility(View.VISIBLE);
+                        selectedFileText.setText("文件夹扫描完成 · 文件 " + result.sources.size()
+                                + " · 目录 " + result.directoryCount
+                                + " · 空目录 " + result.emptyDirectoryManifest.size()
+                                + " · 总计 " + formatBytes(result.totalBytes));
+                        progressText.setText("完整清单已生成。空目录将在接收方单独同意后创建；文件仍逐个授权。尚未读取文件内容。点击搜索附近设备。");
                     });
                 } catch (Exception e) {
                     main.post(() -> {
