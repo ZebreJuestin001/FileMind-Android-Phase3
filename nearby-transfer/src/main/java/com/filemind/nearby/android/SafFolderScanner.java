@@ -193,7 +193,7 @@ public final class SafFolderScanner {
 
     private static List<Entry> readChildren(ContentResolver resolver, Uri childrenUri) throws IOException {
         List<Entry> entries = new ArrayList<>();
-        final Cursor queried;
+        Cursor queried;
         try {
             queried = resolver.query(childrenUri, PROJECTION, null, null, null);
         } catch (IllegalArgumentException unsupportedLastModifiedColumn) {
