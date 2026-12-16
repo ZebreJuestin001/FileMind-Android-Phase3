@@ -252,18 +252,18 @@ public final class CoreTests {
 
     private static void testFolderDirectoryManifestDecisionRoundTrip() throws Exception {
         ByteArrayOutputStream acceptedBytes = new ByteArrayOutputStream();
-        TransferProtocol.writeFolderDirectoryManifestResult(new DataOutputStream(acceptedBytes), true, "OK");
+        TransferProtocol.writeFolderDirectoryManifestResult(new DataOutputStream(acceptedBytes), true, 2, "OK");
         TransferProtocol.Decision accepted = TransferProtocol.readFolderDirectoryManifestResult(
                 new DataInputStream(new ByteArrayInputStream(acceptedBytes.toByteArray())));
-        check(accepted.accepted && "OK".equals(accepted.reason),
-                "directory manifest explicit approval result round-trips");
+        check(accepted.accepted && "OK".equals(accepted.reason) && accepted.resumeOffset == 2,
+                "directory manifest approval returns the completed directory count");
 
         ByteArrayOutputStream rejectedBytes = new ByteArrayOutputStream();
-        TransferProtocol.writeFolderDirectoryManifestResult(new DataOutputStream(rejectedBytes), false, "DECLINED");
+        TransferProtocol.writeFolderDirectoryManifestResult(new DataOutputStream(rejectedBytes), false, 0, "DECLINED");
         TransferProtocol.Decision rejected = TransferProtocol.readFolderDirectoryManifestResult(
                 new DataInputStream(new ByteArrayInputStream(rejectedBytes.toByteArray())));
-        check(!rejected.accepted && "DECLINED".equals(rejected.reason),
-                "directory manifest rejection result round-trips");
+        check(!rejected.accepted && "DECLINED".equals(rejected.reason) && rejected.resumeOffset == 0,
+                "directory manifest rejection result round-trips with zero completed directories");
     }
 
     private static void testLegacyDestinationWriterRejectsDirectoryManifest() throws Exception {
