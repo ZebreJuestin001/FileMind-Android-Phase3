@@ -43,21 +43,24 @@ public final class FolderTransferNames {
     public static String flatten(String relativeDirectory, String fileName) {
         List<String> segments = new ArrayList<>();
         if (relativeDirectory != null) {
-            String normalized = relativeDirectory.replace('\\', '/');
+            String normalized = relativeDirectory.replace('\\\\', '/');
             for (String part : normalized.split("/")) {
                 if (part == null || part.trim().isEmpty()) continue;
                 segments.add(TransferMetadata.sanitizeFileName(part));
             }
         }
         String leaf = TransferMetadata.sanitizeFileName(fileName);
-        StringBuilder joined = new StringBuilder();
+        StringBuilder prefix = new StringBuilder();
         for (String segment : segments) {
-            if (joined.length() > 0) joined.append("__");
-            joined.append(segment);
+            if (prefix.length() > 0) prefix.append("__");
+            prefix.append(segment);
         }
-        if (joined.length() > 0) joined.append("__");
-        joined.append(leaf);
-        return TransferMetadata.sanitizeFileName(joined.toString());
+        if (prefix.length() == 0) return leaf;
+        int availablePrefix = MAX_NAME_LENGTH - leaf.length() - 2;
+        if (availablePrefix <= 0) return leaf;
+        String safePrefix = prefix.length() > availablePrefix
+                ? prefix.substring(0, availablePrefix) : prefix.toString();
+        return TransferMetadata.sanitizeFileName(safePrefix + "__" + leaf);
     }
 
     private static String key(String value) {
