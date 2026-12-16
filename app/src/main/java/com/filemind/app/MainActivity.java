@@ -455,7 +455,7 @@ public final class MainActivity extends Activity {
                 int directoryCount = directoryManifest == null ? 0 : directoryManifest.size();
                 progressText.setText("文件夹任务" + state + "：文件成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
-                        + "，空目录已请求创建 " + directoryCount
+                        + "，空目录已确认创建 " + directoryCount
                         + (error.isEmpty() ? "" : "\\n最后错误：" + error));
                 showHistory();
             });
