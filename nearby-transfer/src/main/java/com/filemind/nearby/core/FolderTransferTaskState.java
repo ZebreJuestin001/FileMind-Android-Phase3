@@ -16,7 +16,7 @@ public final class FolderTransferTaskState {
 
     public static boolean canResumeTask(String status) {
         return equals(status, Task.READY.name()) || equals(status, Task.PAUSED.name())
-                || equals(status, Task.PARTIAL.name());
+                || equals(status, Task.PARTIAL.name()) || equals(status, Task.CANCELLED.name());
     }
 
     public static boolean canResumeItem(String status) {
