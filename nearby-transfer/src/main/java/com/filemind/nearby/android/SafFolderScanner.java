@@ -142,6 +142,9 @@ public final class SafFolderScanner {
                 }
 
                 if (sources.size() >= MAX_FILES) throw new IOException("FOLDER_TOO_MANY_FILES");
+                if (entry.sizeBytes < 0) {
+                    throw new IOException("FOLDER_FILE_SIZE_UNAVAILABLE: provider omitted size metadata");
+                }
                 Uri documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.documentId);
                 UriTransferSource source = UriTransferSource.prepare(context, documentUri,
                         entry.name, entry.mimeType, entry.sizeBytes);
