@@ -456,7 +456,7 @@ public final class MainActivity extends Activity {
                 progressText.setText("文件夹任务" + state + "：文件成功 " + successCount
                         + "，失败 " + failedCount + "，未发送 " + remaining
                         + "，空目录已确认创建 " + directoryCount
-                        + (error.isEmpty() ? "" : "\\n最后错误：" + error));
+                        + (error.isEmpty() ? "" : "\n最后错误：" + error));
                 showHistory();
             });
         });
@@ -481,11 +481,11 @@ public final class MainActivity extends Activity {
             AlertDialog dialog = new AlertDialog.Builder(this)
                     .setTitle("收到文件请求")
                     .setMessage("来自：" + incomingPeer + "\n文件：" + request.fileName
-                            + (request.relativePath.isEmpty() ? "" : "\\n相对文件夹：" + request.relativePath)
-                            + "\\n类型：" + request.mimeType
-                            + "\\n大小：" + formatBytes(request.sizeBytes)
-                            + (resumeOffset > 0 ? "\\n可续传：" + formatBytes(resumeOffset) : "")
-                            + "\\n\\n只有点击同意才会接收文件内容。")
+                            + (request.relativePath.isEmpty() ? "" : "\n相对文件夹：" + request.relativePath)
+                            + "\n类型：" + request.mimeType
+                            + "\n大小：" + formatBytes(request.sizeBytes)
+                            + (resumeOffset > 0 ? "\n可续传：" + formatBytes(resumeOffset) : "")
+                            + "\n\n只有点击同意才会接收文件内容。")
                     .setCancelable(false)
                     .setNegativeButton("拒绝", (d, w) -> decision.reject())
                     .setPositiveButton("同意接收", (d, w) -> decision.accept())
