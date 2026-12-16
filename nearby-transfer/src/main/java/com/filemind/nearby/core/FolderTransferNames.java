@@ -29,9 +29,12 @@ public final class FolderTransferNames {
         String extension = dot > 0 ? candidate.substring(dot) : "";
         for (int suffix = 1; suffix < 10000; suffix++) {
             String marker = " (" + suffix + ")";
-            int maxBase = Math.max(1, MAX_NAME_LENGTH - marker.length() - extension.length());
+            int maxExtension = Math.max(0, MAX_NAME_LENGTH - marker.length() - 1);
+            String safeExtension = extension.length() > maxExtension
+                    ? extension.substring(extension.length() - maxExtension) : extension;
+            int maxBase = Math.max(1, MAX_NAME_LENGTH - marker.length() - safeExtension.length());
             String shortBase = base.length() > maxBase ? base.substring(0, maxBase) : base;
-            String next = shortBase + marker + extension;
+            String next = shortBase + marker + safeExtension;
             if (usedKeys.add(key(next))) return next;
         }
         throw new IllegalArgumentException("FOLDER_FILENAME_COLLISION_LIMIT");
