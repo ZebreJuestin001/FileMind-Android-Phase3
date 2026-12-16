@@ -36,10 +36,7 @@ public final class UriTransferSource {
                 ? "shared_file" : displayName;
         String mime = mimeType;
         if (mime == null || mime.trim().isEmpty()) mime = resolver.getType(uri);
-        if (mime == null || mime.length() > 120
-                || !mime.matches("[A-Za-z0-9!#$&^_.+\\\\-]+/[A-Za-z0-9!#$&^_.+\\\\-]+")) {
-            mime = "application/octet-stream";
-        }
+        if (!isValidMime(mime)) mime = "application/octet-stream";
         try {
             TransferRequest request = new TransferRequest(UUID.randomUUID().toString(),
                     com.filemind.nearby.core.TransferMetadata.sanitizeFileName(name), mime, sizeBytes);
@@ -74,13 +71,15 @@ public final class UriTransferSource {
         }
         if (size < 0) throw new IOException("FILE_SIZE_UNAVAILABLE: provider did not expose file size without reading content");
         String mime = resolver.getType(uri);
-        if (mime == null || mime.length() > 120
-                || !mime.matches("[A-Za-z0-9!#$&^_.+\\\\-]+/[A-Za-z0-9!#$&^_.+\\\\-]+")) {
-            mime = "application/octet-stream";
-        }
+        if (!isValidMime(mime)) mime = "application/octet-stream";
         TransferRequest request = new TransferRequest(UUID.randomUUID().toString(),
                 com.filemind.nearby.core.TransferMetadata.sanitizeFileName(name), mime, size);
         return new UriTransferSource(resolver, uri, request);
+    }
+
+    private static boolean isValidMime(String mime) {
+        return mime != null && mime.length() <= 120
+                && mime.matches("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+");
     }
 
     public TransferRequest request() { return request; }
