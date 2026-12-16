@@ -287,7 +287,7 @@ public final class MainActivity extends Activity {
             for (UriTransferSource source : selectedSources) {
                 TransferRequest request = source.request();
                 requests.add(request);
-                String resumeId = history.findInterruptedTransferId(request.fileName, request.sizeBytes, displayName);
+                String resumeId = history.findInterruptedTransferId(request.displayPath(), request.sizeBytes, displayName);
                 if (resumeId != null && !usedResumeIds.add(resumeId)) resumeId = null;
                 items.add(new BatchItem(source, resumeId));
             }
@@ -461,7 +461,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onSessionFinished(String resultCode) {
                 TransferRequest req = incomingRequest;
-                if (req != null) history.add(req.transferId, "IN", incomingPeer, req.fileName,
+                if (req != null) history.add(req.transferId, "IN", incomingPeer, req.displayPath(),
                         req.sizeBytes, null, resultCode, "");
                 incomingRequest = null;
                 main.post(() -> {
